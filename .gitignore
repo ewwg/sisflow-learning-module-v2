@@ -1,0 +1,104 @@
+# ===== Big media / datasets (do not commit) =====
+datasets/
+EXTRACTED/
+tmp/
+Backup/
+backup/
+data/
+*.db
+*.db_
+*.sqlite
+*.sqlite3
+*.rar
+*.7z
+*.zip
+*.tar
+*.gz
+*.exe
+*.dll
+*.pdb
+
+# Images (course photos, datasets, contact sheets)
+*.jpg
+*.jpeg
+*.png
+*.gif
+*.webp
+*.bmp
+*.tif
+*.tiff
+*.avif
+*.psd
+*.xcf
+
+# Office / binary docs
+*.xlsx
+*.xls
+*.docx
+*.pdf
+
+# ===== Dependencies / builds =====
+node_modules/
+dist/
+frontend/node_modules/
+frontend/dist/
+__pycache__/
+*.pyc
+*.pyo
+
+# ===== Runtime / logs / temp =====
+*.log
+*.tmp
+.cache/
+.vscode/
+.idea/
+
+# ===== Local reports / scratch / junk =====
+1.txt
+2.txt
+history.txt
+normalize-check.txt
+normalize-final.txt
+m_report.json
+m_report.jsoncccccc
+z_report.json
+report.json
+test.json
+docs/~$*
+~$*
+
+# ===== Local patches / one-off SQL dumps =====
+*.patch
+backup-before-migration-2026-11-04.sql
+
+# ===== OS artifacts =====
+.DS_Store
+Thumbs.db
+
+# Frontend working copy folder
+src - */
+
+# Local runtime config with DB credentials
+
+*.qm
+.openclaw*
+
+# Frontend working copy (Cyrillic "копия")
+frontend/src - */
+**/src - */
+
+# One-off patch collection notes
+sisflow-*.md
+
+# Backup / temp copies
+*.bak
+*.bak_*
+*_bak
+*.json_backup
+*.json_prev*
+*.json_ver*
+*_prev*
+*_ver0
+*_ver1
+frontend/src — копия/
+**/src — */

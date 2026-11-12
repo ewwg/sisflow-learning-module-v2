@@ -1,0 +1,22 @@
+[
+    {
+        "name": "clothing-256",
+
+        "description": "Clothing image dataset",
+
+        "locations": [
+            {
+                "path": "C:/Go/sisflow-learning-module-v2/EXTRACTED/clothing-described/train-00000-of-00004"
+            },
+            {
+                "path": "C:/Go/sisflow-learning-module-v2/EXTRACTED/clothing-described/train-00001-of-00004"
+            },
+                        {
+                "path": "C:/Go/sisflow-learning-module-v2/EXTRACTED/clothing-described/train-00002-of-00004"
+            },
+            {
+                "path": "C:/Go/sisflow-learning-module-v2/EXTRACTED/clothing-described/train-00003-of-00004"
+            }
+        ]
+    }
+]

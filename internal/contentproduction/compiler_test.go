@@ -1,0 +1,212 @@
+package contentproduction
+
+import (
+	"encoding/json"
+	"testing"
+)
+
+func TestCompileCanonicalSpecToRuntimeBundle(t *testing.T) {
+	s := fixture()
+	s.Assembly.Entry = "mat1"
+	s.Assembly.UnitGraph = []GraphUnit{{ID: "mat1", Type: "topic", Next: "ex1"}, {ID: "ex1", Type: "exercise"}}
+	screens := map[string]json.RawMessage{"scr-topic": json.RawMessage(`{}`), "scr-exercise": json.RawMessage(`{}`)}
+	b, err := s.Compile(screens)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b.Course.Entry != "mat1" || len(b.Course.Units) != 2 {
+		t.Fatalf("unexpected course graph: %+v", b.Course)
+	}
+	if b.Course.Units[0].Next == nil || *b.Course.Units[0].Next != "ex1" {
+		t.Fatal("navigation edge was not preserved")
+	}
+	if b.Course.Units[1].Exercise == nil || *b.Course.Units[1].Exercise != "ex1" {
+		t.Fatal("exercise unit was not linked")
+	}
+	if b.Exercises["ex1"].CorrectAnswer != "a" {
+		t.Fatalf("answer key not mapped: %+v", b.Exercises["ex1"])
+	}
+}
+func TestCompileRejectsUnknownGraphArtifact(t *testing.T) {
+	s := fixture()
+	s.Assembly.Entry = "missing"
+	s.Assembly.UnitGraph = []GraphUnit{{ID: "missing", Type: "topic"}}
+	_, err := s.Compile(map[string]json.RawMessage{"scr-topic": json.RawMessage(`{}`)})
+	if err == nil {
+		t.Fatal("expected missing artifact error")
+	}
+}
+
+func TestCompileMapsMediaAssignmentsAndInteractionPayload(t *testing.T) {
+	s := fixture()
+	s.Assembly.Entry = "ex1"
+	s.Assembly.UnitGraph = []GraphUnit{{ID: "ex1", Type: "exercise"}}
+	s.ExerciseBank[0].InteractionType = "hotspot"
+	s.ExerciseBank[0].InteractionData = map[string]any{
+		"mode": "locate_multi", "basis": "Пояс расположен сверху",
+		"case_sensitive": true,
+		"hotspots":       []any{map[string]any{"id": "hs1", "shape": "rect", "x": 0.1, "y": 0.2, "w": 0.3, "h": 0.2, "correct": true}},
+	}
+	s.MediaAssignments = []MediaAssignment{{ID: "ex1-main", AssetRef: "photo-001", TargetRef: "ex1", Role: "exercise", TagsAll: []string{"cat:skirt"}, ScoreBy: "garment"}}
+	b, err := s.Compile(map[string]json.RawMessage{"scr-exercise": json.RawMessage(`{}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b.PhotoSlots["p-ex1-main"].Code != "photo-001" || b.PhotoSlots["p-ex1-main"].TagsAll[0] != "cat:skirt" {
+		t.Fatalf("media slot not compiled: %+v", b.PhotoSlots)
+	}
+	if b.Exercises["ex1"].Type != "image_hotspot" || b.Exercises["ex1"].Mode != "locate_multi" || len(b.Exercises["ex1"].Hotspots) != 1 {
+		t.Fatalf("interaction payload not compiled: %+v", b.Exercises["ex1"])
+	}
+	var content RuntimeContent
+	for _, c := range b.Contents {
+		content = c
+	}
+	task, ok := content.Data["task"].(map[string]any)
+	if !ok || task["src"] != "@p-ex1-main" || task["prompt"] != s.ExerciseBank[0].Prompt {
+		t.Fatalf("exercise media not attached to task: %#v", content.Data)
+	}
+}
+
+func TestCompilePreservesIncompleteTransition(t *testing.T) {
+	s := fixture()
+	s.Assembly.Entry = "mat1"
+	s.Assembly.UnitGraph = []GraphUnit{
+		{ID: "mat1", Type: "topic", OnIncomplete: "ex1"},
+		{ID: "ex1", Type: "exercise"},
+	}
+	b, err := s.Compile(map[string]json.RawMessage{"scr-topic": json.RawMessage(`{}`), "scr-exercise": json.RawMessage(`{}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b.Course.Units[0].OnIncomplete == nil || *b.Course.Units[0].OnIncomplete != "ex1" {
+		t.Fatalf("on_incomplete transition was not preserved: %+v", b.Course.Units[0])
+	}
+}
+
+func TestValidateRejectsUnknownInteractionData(t *testing.T) {
+	s := fixture()
+	s.ExerciseBank[0].InteractionData = map[string]any{"hotspotz": []any{}}
+	if errs := s.Validate(); len(errs) == 0 {
+		t.Fatal("expected unknown interaction_data key error")
+	}
+}
+
+func TestCompilePreservesStructuredLessonStages(t *testing.T) {
+	s := fixture()
+	s.Lessons[0].Materials = []Material{
+		{ID: "mat1", Type: "lesson", Stage: "feature_analysis", LearningOperation: "identify_features", Body: "Разбери признаки.", KeyPoints: []string{"Линия плеча", "Форма проймы"}, Steps: []string{"Найди линию плеча", "Сравни форму проймы"}, Counterexamples: []string{"Не ориентируйся только на цвет"}},
+		{ID: "m-explanation", Type: "lesson", Stage: "explanation", Body: "Объяснение"},
+		{ID: "m-example", Type: "lesson", Stage: "example", Body: "Пример", Examples: []string{"Пример изделия"}},
+		{ID: "m-counter", Type: "lesson", Stage: "counterexample", Body: "Контрпример", Counterexamples: []string{"Отвлекающий признак"}},
+		{ID: "m-application", Type: "lesson", Stage: "application", Body: "Примени", Steps: []string{"Определи признак"}},
+		{ID: "m-check", Type: "lesson", Stage: "self_check", Body: "Проверь себя", CheckQuestion: "Что определяет форму?", ExpectedResponse: "Конструктивные линии"},
+		{ID: "m-summary", Type: "lesson", Stage: "summary", Body: "Итог"},
+	}
+	s.Assembly.Entry = "mat1"
+	s.Assembly.UnitGraph = []GraphUnit{{ID: "mat1", Type: "topic"}}
+	b, err := s.Compile(map[string]json.RawMessage{"scr-topic": json.RawMessage(`{}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got RuntimeContent
+	for _, c := range b.Contents {
+		got = c
+	}
+	if got.Data["stage"] != "feature_analysis" || got.Data["learning_operation"] != "identify_features" {
+		t.Fatalf("stage metadata lost: %#v", got.Data)
+	}
+	if len(got.Data["key_points"].([]string)) != 2 || len(got.Data["steps"].([]string)) != 2 {
+		t.Fatalf("structured teaching content lost: %#v", got.Data)
+	}
+}
+
+func TestCompileMediaAssignmentUsingTagSelectorOnly(t *testing.T) {
+	s := fixture()
+	s.Assembly.Entry = "mat1"
+	s.Assembly.UnitGraph = []GraphUnit{{ID: "mat1", Type: "topic"}}
+	s.MediaAssignments = []MediaAssignment{{ID: "lesson-photo", TargetRef: "mat1", Role: "lesson", Purpose: "illustration", TagsAll: []string{"cat:top", "type:blouse"}, TTL: "20m", Strict: true}}
+	b, err := s.Compile(map[string]json.RawMessage{"scr-topic": json.RawMessage(`{}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	slot, ok := b.PhotoSlots["p-lesson-photo"]
+	if !ok {
+		t.Fatal("photo slot missing")
+	}
+	if slot.Code != "" || len(slot.TagsAll) != 2 || slot.TTL != "20m" || !slot.Strict {
+		t.Fatalf("tag selector was not compiled correctly: %+v", slot)
+	}
+}
+
+func TestBuildReleaseProducesChecksummedManifest(t *testing.T) {
+	s := fixture()
+	s.Assembly.Entry = "mat1"
+	s.Assembly.UnitGraph = []GraphUnit{{ID: "mat1", Type: "topic", Next: "ex1"}, {ID: "ex1", Type: "exercise"}}
+	screens := map[string]json.RawMessage{"scr-topic": json.RawMessage(`{}`), "scr-exercise": json.RawMessage(`{}`)}
+	b, err := s.Compile(screens)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := BuildRelease(s, b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m ReleaseManifest
+	if err = json.Unmarshal(r.Manifest, &m); err != nil {
+		t.Fatal(err)
+	}
+	if m.Status != "ready" || m.UnitCount != 2 || len(m.Artifacts) != 2 {
+		t.Fatalf("bad manifest: %+v", m)
+	}
+	if len(m.Artifacts[0].SHA256) != 64 || m.Artifacts[0].Size == 0 {
+		t.Fatalf("bad artifact checksum: %+v", m.Artifacts[0])
+	}
+	r2, err := BuildRelease(s, b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(r.Manifest) != string(r2.Manifest) {
+		t.Fatal("release manifest is not deterministic")
+	}
+}
+func TestBuildReleaseBlocksInvalidBundle(t *testing.T) {
+	s := fixture()
+	s.Assembly.Entry = "mat1"
+	s.Assembly.UnitGraph = []GraphUnit{{ID: "mat1", Type: "topic"}}
+	b, err := s.Compile(map[string]json.RawMessage{"scr-topic": json.RawMessage(`{}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.Course.Entry = "missing"
+	if _, err = BuildRelease(s, b); err == nil {
+		t.Fatal("expected release gate to block invalid bundle")
+	}
+}
+
+func TestCompileMapsLessonNodesToCoreTopicAndAddsRequiredNavigation(t *testing.T) {
+	s := fixture()
+	s.Lessons[0].Title = "Платья: база"
+	s.Lessons[0].Materials = []Material{{ID: "mat1", Type: "lesson", Body: "Текст урока"}}
+	s.Assembly.Entry = "mat1"
+	s.Assembly.UnitGraph = []GraphUnit{{ID: "mat1", Type: "lesson"}}
+	screens := map[string]json.RawMessage{"scr-topic": json.RawMessage(`{"id":"scr-topic"}`)}
+	b, err := s.Compile(screens)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u := b.Course.Units[0]
+	if u.Type != "topic" {
+		t.Fatalf("lesson node type = %q, want topic", u.Type)
+	}
+	if u.Title != "Платья: база" {
+		t.Fatalf("unit title = %q", u.Title)
+	}
+	data := b.Contents["c-mat1"].Data
+	if data["title"].(map[string]any)["text"] != "Платья: база" {
+		t.Fatalf("lesson heading = %#v", data["title"])
+	}
+	if data["back"].(map[string]any)["action"] != "previous" {
+		t.Fatalf("back navigation missing: %#v", data["back"])
+	}
+}

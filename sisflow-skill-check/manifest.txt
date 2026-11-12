@@ -1,0 +1,34 @@
+﻿Backup\internal\httpapi\learning_handler.go
+Backup\learning\runtime\exercise.go
+Backup\learning\runtime\learning_runtime.go
+internal — копия\httpapi\learning_handler.go
+internal\contentproduction\compiler.go
+internal\contentproduction\compiler_test.go
+internal\httpapi\learning_handler.go
+learning — копия\runtime\assessment.go
+learning — копия\runtime\assessment_test.go
+learning — копия\runtime\exercise.go
+learning — копия\runtime\learning_runtime.go
+learning — копия\runtime\mentoring.go
+learning\runtime\assessment.go
+learning\runtime\assessment_test.go
+learning\runtime\exercise.go
+learning\runtime\learning_runtime.go
+learning\runtime\mentoring.go
+tmp\Новая папка\internal\httpapi\learning_handler.go
+tmp\Новая папка\learning\runtime\exercise.go
+tmp\Новая папка\learning\runtime\learning_runtime.go
+tmp\Новая папка\Новая папка (2)\internal\contentproduction\compiler.go
+tmp\Новая папка\Новая папка (2)\internal\contentproduction\compiler_test.go
+tmp\Новая папка\Новая папка (2)\internal\httpapi\learning_handler.go
+tmp\Новая папка\Новая папка (2)\learning\runtime\assessment.go
+tmp\Новая папка\Новая папка (2)\learning\runtime\assessment_test.go
+tmp\Новая папка\Новая папка (2)\learning\runtime\exercise.go
+tmp\Новая папка\Новая папка (2)\learning\runtime\learning_runtime.go
+tmp\Новая папка\Новая папка (2)\learning\runtime\mentoring.go
+tmp\Новая папка\Новая папка\internal\httpapi\learning_handler.go
+tmp\Новая папка\Новая папка\learning\runtime\assessment.go
+tmp\Новая папка\Новая папка\learning\runtime\assessment_test.go
+tmp\Новая папка\Новая папка\learning\runtime\exercise.go
+tmp\Новая папка\Новая папка\learning\runtime\learning_runtime.go
+tmp\Новая папка\Новая папка\learning\runtime\mentoring.go

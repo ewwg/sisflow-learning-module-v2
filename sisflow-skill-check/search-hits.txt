@@ -1,0 +1,2403 @@
+﻿===== Backup\internal\domain\models.go : 62 =====
+	LatencyMS int64 `json:"latency_ms,omitempty"`
+}
+
+type Evaluation struct {
+	Correct bool `json:"correct"`
+	Result string `json:"result"`
+	KnowledgeGap string `json:"knowledge_gap,omitempty"`
+
+===== Backup\learning\runtime\exercise.go : 11 =====
+
+// ─── Модель ──────────────────────────────────────────────
+
+type Exercise struct {
+	ID        string `json:"id"`
+	Version   string `json:"version"`
+	Type      string `json:"type"`
+
+===== Backup\learning\runtime\exercise.go : 73 =====
+	EvaluationPartial EvaluationResult = "partial"
+)
+
+type Evaluation struct {
+	ExerciseID    string           `json:"exerciseId"`
+	ElementID     string           `json:"elementId"`
+	Operation     string           `json:"operation"`
+
+===== Backup\learning\runtime\learning_runtime.go : 218 =====
+		r.Metrics.OnAttempt()
+		r.Metrics.OnAnswer(evaluation.Correct)
+		r.Metrics.LogEvent(
+			"answer_submitted",
+			unit.ID,
+			map[string]any{
+				"correct":   evaluation.Correct,
+
+===== cmd\build-course\main.go : 179 =====
+	Data    map[string]any `json:"data"`
+}
+
+type Exercise struct {
+	ID              string            `json:"id"`
+	Version         string            `json:"version"`
+	Type            string            `json:"type"`
+
+===== cmd\generate-construction\main.go : 85 =====
+	Data    map[string]any `json:"data"`
+}
+
+type Exercise struct {
+	ID            string `json:"id"`
+	Version       string `json:"version"`
+	Type          string `json:"type"`
+
+===== internal\contentproduction\compiler.go : 14 =====
+	Course     RuntimeCourse               `json:"course"`
+	Screens    map[string]json.RawMessage  `json:"screens"`
+	Contents   map[string]RuntimeContent   `json:"contents"`
+	Exercises  map[string]RuntimeExercise  `json:"exercises"`
+	PhotoSlots map[string]RuntimePhotoSlot `json:"photo_slots"`
+}
+type RuntimeCourse struct {
+
+===== internal\contentproduction\compiler.go : 41 =====
+	Version string         `json:"version"`
+	Data    map[string]any `json:"data"`
+}
+type RuntimeExercise struct {
+	ID              string            `json:"id"`
+	Version         string            `json:"version"`
+	Type            string            `json:"type"`
+
+===== internal\contentproduction\compiler.go : 90 =====
+	if len(screens) == 0 {
+		return RuntimeBundle{}, fmt.Errorf("runtime screens are empty")
+	}
+	b := RuntimeBundle{Course: RuntimeCourse{ID: s.Course.ID, Version: s.Course.Version, Title: s.Course.Title, Entry: s.Assembly.Entry}, Screens: screens, Contents: map[string]RuntimeContent{}, Exercises: map[string]RuntimeExercise{}, PhotoSlots: map[string]RuntimePhotoSlot{}}
+	materialByID := map[string]struct {
+		lesson   Lesson
+		material Material
+
+===== internal\contentproduction\compiler.go : 196 =====
+			if e.Quality.Difficulty != "" || e.Quality.VariantGroup != "" || e.Quality.DiagnosticTarget != "" || e.Quality.Hint != "" || e.Quality.Rationale != "" || len(e.Quality.DistractorRationales) > 0 {
+				data["exercise_quality"] = e.Quality
+			}
+	ex := RuntimeExercise{
+    ID:             e.ID,
+    Version:        s.Course.Version,
+    Type:           runtimeInteractionType(e.InteractionType),
+
+===== internal\contentproduction\quality_test.go : 9 =====
+)
+
+func TestRuntimeBundleRejectsMissingReferences(t *testing.T) {
+	b := RuntimeBundle{Course: RuntimeCourse{ID: "c", Version: "1", Entry: "u", Units: []RuntimeUnit{{ID: "u", Screen: "missing", Content: "missing", Next: ptr("absent")}}}, Screens: map[string]json.RawMessage{}, Contents: map[string]RuntimeContent{}, Exercises: map[string]RuntimeExercise{}, PhotoSlots: map[string]RuntimePhotoSlot{}}
+	if len(ValidateRuntimeBundle(b)) < 3 {
+		t.Fatal("expected missing screen/content/navigation errors")
+	}
+
+===== internal\contentproduction\spec.go : 119 =====
+	CheckQuestion     string   `json:"check_question,omitempty"`
+	ExpectedResponse  string   `json:"expected_response,omitempty"`
+}
+type Exercise struct {
+	ID               string          `json:"id"`
+	Context          string          `json:"educational_context"`
+	Skill            string          `json:"skill"`
+
+===== internal\domain\models.go : 62 =====
+	LatencyMS int64 `json:"latency_ms,omitempty"`
+}
+
+type Evaluation struct {
+	Correct bool `json:"correct"`
+	Result string `json:"result"`
+	KnowledgeGap string `json:"knowledge_gap,omitempty"`
+
+===== internal — копия\domain\models.go : 62 =====
+	LatencyMS int64 `json:"latency_ms,omitempty"`
+}
+
+type Evaluation struct {
+	Correct bool `json:"correct"`
+	Result string `json:"result"`
+	KnowledgeGap string `json:"knowledge_gap,omitempty"`
+
+===== learning\courses\clothing-construction-diagnostic\config\default.json : 412 =====
+      "version": "1.0",
+      "type": "single_choice",
+      "operation": "classify",
+      "skill_code": "silhouette",
+      "correctAnswer": "a"
+    },
+    "ex-d-length": {
+
+===== learning\courses\clothing-construction-diagnostic\config\default.json : 420 =====
+      "version": "1.0",
+      "type": "single_choice",
+      "operation": "classify",
+      "skill_code": "garment_length",
+      "correctAnswer": "c"
+    },
+    "ex-d-fit": {
+
+===== learning\courses\clothing-construction-diagnostic\config\default.json : 428 =====
+      "version": "1.0",
+      "type": "single_choice",
+      "operation": "classify",
+      "skill_code": "fit",
+      "correctAnswer": "b"
+    },
+    "ex-d-waistline": {
+
+===== learning\courses\clothing-construction-diagnostic\config\default.json : 436 =====
+      "version": "1.0",
+      "type": "single_choice",
+      "operation": "classify",
+      "skill_code": "waistline",
+      "correctAnswer": "c"
+    },
+    "ex-d-shoulders": {
+
+===== learning\courses\clothing-construction-diagnostic\config\default.json : 444 =====
+      "version": "1.0",
+      "type": "single_choice",
+      "operation": "identify_construction",
+      "skill_code": "shoulders",
+      "correctAnswer": "a"
+    }
+  },
+
+===== learning\runtime\assessment.go : 17 =====
+    MasteryProficient  MasteryLevel = "proficient"
+    MasteryMastered    MasteryLevel = "mastered"
+)
+type SkillAssessment struct {
+    Skill         string                `json:"skill"`
+    Status        string                `json:"status"`
+    Operations    []OperationAssessment `json:"operations"`
+
+===== learning\runtime\assessment.go : 20 =====
+type SkillAssessment struct {
+    Skill         string                `json:"skill"`
+    Status        string                `json:"status"`
+    Operations    []OperationAssessment `json:"operations"`
+    TotalAttempts int                   `json:"totalAttempts"`
+    TotalCorrect  int                   `json:"totalCorrect"`
+}
+
+===== learning\runtime\assessment.go : 24 =====
+    TotalAttempts int                   `json:"totalAttempts"`
+    TotalCorrect  int                   `json:"totalCorrect"`
+}
+type OperationAssessment struct {
+    Skill          string       `json:"skill,omitempty"`
+    Operation      string       `json:"operation"`
+    Level          MasteryLevel `json:"level"`
+
+===== learning\runtime\assessment.go : 39 =====
+
+
+type AssessmentSnapshot struct {
+    Operations    []OperationAssessment `json:"operations"`
+    Skills        []SkillAssessment     `json:"skills"`
+    TotalAttempts int                   `json:"totalAttempts"`
+    TotalCorrect  int                   `json:"totalCorrect"`
+
+===== learning\runtime\assessment.go : 40 =====
+
+type AssessmentSnapshot struct {
+    Operations    []OperationAssessment `json:"operations"`
+    Skills        []SkillAssessment     `json:"skills"`
+    TotalAttempts int                   `json:"totalAttempts"`
+    TotalCorrect  int                   `json:"totalCorrect"`
+}
+
+===== learning\runtime\assessment.go : 51 =====
+    exercises map[string]struct{}
+}
+
+// BuildAssessment derives a conservative view of demonstrated operations.
+// Results are grouped by both skill and operation so identical operations
+// belonging to different skills are never merged.
+// Events without a skill are retained in the legacy Operations view.
+
+===== learning\runtime\assessment.go : 55 =====
+// Results are grouped by both skill and operation so identical operations
+// belonging to different skills are never merged.
+// Events without a skill are retained in the legacy Operations view.
+func BuildAssessment(events []Event) AssessmentSnapshot {
+    byPair := make(map[string]*assessmentAggregate)
+
+    snapshot := AssessmentSnapshot{
+
+===== learning\runtime\assessment.go : 59 =====
+    byPair := make(map[string]*assessmentAggregate)
+
+    snapshot := AssessmentSnapshot{
+        Operations: make([]OperationAssessment, 0),
+        Skills:     make([]SkillAssessment, 0),
+    }
+
+
+===== learning\runtime\assessment.go : 60 =====
+
+    snapshot := AssessmentSnapshot{
+        Operations: make([]OperationAssessment, 0),
+        Skills:     make([]SkillAssessment, 0),
+    }
+
+    for _, event := range events {
+
+===== learning\runtime\assessment.go : 64 =====
+    }
+
+    for _, event := range events {
+        if event.Type != "answer_submitted" || event.Payload == nil {
+            continue
+        }
+
+
+===== learning\runtime\assessment.go : 100 =====
+        }
+    }
+
+    bySkill := make(map[string][]OperationAssessment)
+
+    for key, a := range byPair {
+        separator := strings.IndexByte(key, 0)
+
+===== learning\runtime\assessment.go : 134 =====
+    })
+
+    for skill, operations := range bySkill {
+        result := SkillAssessment{
+            Skill:      skill,
+            Operations: operations,
+        }
+
+===== learning\runtime\assessment.go : 167 =====
+    skill string,
+    operation string,
+    a *assessmentAggregate,
+) OperationAssessment {
+
+    accuracy := 0.0
+
+
+===== learning\runtime\assessment.go : 198 =====
+        recommendation = "check_transfer"
+    }
+
+    return OperationAssessment{
+        Skill:          skill,
+        Operation:      operation,
+        Level:          level,
+
+===== learning\runtime\assessment.go : 211 =====
+    }
+}
+
+// BuildAssessmentForSkills builds a complete assessment,
+// including skills that have no answer events yet.
+func BuildAssessmentForSkills(
+    events []Event,
+
+===== learning\runtime\assessment.go : 213 =====
+
+// BuildAssessmentForSkills builds a complete assessment,
+// including skills that have no answer events yet.
+func BuildAssessmentForSkills(
+    events []Event,
+    skillIDs []string,
+) AssessmentSnapshot {
+
+===== learning\runtime\assessment.go : 218 =====
+    skillIDs []string,
+) AssessmentSnapshot {
+
+    snapshot := BuildAssessment(events)
+
+    existing := make(map[string]bool, len(snapshot.Skills))
+
+
+===== learning\runtime\assessment.go : 234 =====
+
+        snapshot.Skills = append(
+            snapshot.Skills,
+            SkillAssessment{
+                Skill:      skillID,
+                Status:     "not_assessed",
+                Operations: []OperationAssessment{},
+
+===== learning\runtime\assessment.go : 237 =====
+            SkillAssessment{
+                Skill:      skillID,
+                Status:     "not_assessed",
+                Operations: []OperationAssessment{},
+            },
+        )
+
+
+===== learning\runtime\assessment_test.go : 5 =====
+
+import "testing"
+
+func TestBuildAssessmentRequiresEvidenceAcrossExercises(t *testing.T) {
+	events := []Event{
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-a", "correct": true}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-a", "correct": true}},
+
+===== learning\runtime\assessment_test.go : 7 =====
+
+func TestBuildAssessmentRequiresEvidenceAcrossExercises(t *testing.T) {
+	events := []Event{
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-a", "correct": true}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-a", "correct": true}},
+	}
+	got := BuildAssessment(events)
+
+===== learning\runtime\assessment_test.go : 8 =====
+func TestBuildAssessmentRequiresEvidenceAcrossExercises(t *testing.T) {
+	events := []Event{
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-a", "correct": true}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-a", "correct": true}},
+	}
+	got := BuildAssessment(events)
+	if len(got.Operations) != 1 {
+
+===== learning\runtime\assessment_test.go : 10 =====
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-a", "correct": true}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-a", "correct": true}},
+	}
+	got := BuildAssessment(events)
+	if len(got.Operations) != 1 {
+		t.Fatalf("want one operation, got %d", len(got.Operations))
+	}
+
+===== learning\runtime\assessment_test.go : 19 =====
+	}
+
+	events = append(events,
+		Event{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-b", "correct": true}},
+	)
+	got = BuildAssessment(events)
+	if got.Operations[0].Level != MasteryProficient {
+
+===== learning\runtime\assessment_test.go : 21 =====
+	events = append(events,
+		Event{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-b", "correct": true}},
+	)
+	got = BuildAssessment(events)
+	if got.Operations[0].Level != MasteryProficient {
+		t.Fatalf("expected proficiency after repeated success across two exercises, got %s", got.Operations[0].Level)
+	}
+
+===== learning\runtime\assessment_test.go : 30 =====
+	}
+}
+
+func TestBuildAssessmentIgnoresUnrelatedEventsAndMalformedPayloads(t *testing.T) {
+	got := BuildAssessment([]Event{
+		{Type: "screen_opened", UnitID: "u1"},
+		{Type: "answer_submitted", Payload: map[string]any{"correct": true}},
+
+===== learning\runtime\assessment_test.go : 31 =====
+}
+
+func TestBuildAssessmentIgnoresUnrelatedEventsAndMalformedPayloads(t *testing.T) {
+	got := BuildAssessment([]Event{
+		{Type: "screen_opened", UnitID: "u1"},
+		{Type: "answer_submitted", Payload: map[string]any{"correct": true}},
+	})
+
+===== learning\runtime\assessment_test.go : 33 =====
+func TestBuildAssessmentIgnoresUnrelatedEventsAndMalformedPayloads(t *testing.T) {
+	got := BuildAssessment([]Event{
+		{Type: "screen_opened", UnitID: "u1"},
+		{Type: "answer_submitted", Payload: map[string]any{"correct": true}},
+	})
+	if got.TotalAttempts != 0 || len(got.Operations) != 0 {
+		t.Fatalf("unexpected assessment from non-evidence events: %+v", got)
+
+===== learning\runtime\assessment_test.go : 40 =====
+	}
+}
+
+func TestBuildAssessmentDoesNotPromoteRepeatedIncorrectAnswers(t *testing.T) {
+	events := []Event{
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-a", "correct": false}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-b", "correct": false}},
+
+===== learning\runtime\assessment_test.go : 42 =====
+
+func TestBuildAssessmentDoesNotPromoteRepeatedIncorrectAnswers(t *testing.T) {
+	events := []Event{
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-a", "correct": false}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-b", "correct": false}},
+	}
+	got := BuildAssessment(events)
+
+===== learning\runtime\assessment_test.go : 43 =====
+func TestBuildAssessmentDoesNotPromoteRepeatedIncorrectAnswers(t *testing.T) {
+	events := []Event{
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-a", "correct": false}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-b", "correct": false}},
+	}
+	got := BuildAssessment(events)
+	if len(got.Operations) != 1 {
+
+===== learning\runtime\assessment_test.go : 45 =====
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-a", "correct": false}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-b", "correct": false}},
+	}
+	got := BuildAssessment(events)
+	if len(got.Operations) != 1 {
+		t.Fatalf("want one operation, got %d", len(got.Operations))
+	}
+
+===== learning\runtime\assessment_test.go : 57 =====
+	}
+}
+
+func TestBuildAssessmentSingleSuccessRemainsIntroduced(t *testing.T) {
+	events := []Event{
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-a", "correct": false}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-b", "correct": true}},
+
+===== learning\runtime\assessment_test.go : 59 =====
+
+func TestBuildAssessmentSingleSuccessRemainsIntroduced(t *testing.T) {
+	events := []Event{
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-a", "correct": false}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-b", "correct": true}},
+	}
+	got := BuildAssessment(events)
+
+===== learning\runtime\assessment_test.go : 60 =====
+func TestBuildAssessmentSingleSuccessRemainsIntroduced(t *testing.T) {
+	events := []Event{
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-a", "correct": false}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-b", "correct": true}},
+	}
+	got := BuildAssessment(events)
+	if got.Operations[0].Level != MasteryIntroduced {
+
+===== learning\runtime\assessment_test.go : 62 =====
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-a", "correct": false}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-b", "correct": true}},
+	}
+	got := BuildAssessment(events)
+	if got.Operations[0].Level != MasteryIntroduced {
+		t.Fatalf("one successful response is insufficient for developing, got %s", got.Operations[0].Level)
+	}
+
+===== learning\runtime\assessment_test.go : 68 =====
+	}
+}
+
+func TestBuildAssessmentKeepsLowAccuracyAtIntroduced(t *testing.T) {
+	events := []Event{
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-a", "correct": true}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-a", "correct": false}},
+
+===== learning\runtime\assessment_test.go : 70 =====
+
+func TestBuildAssessmentKeepsLowAccuracyAtIntroduced(t *testing.T) {
+	events := []Event{
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-a", "correct": true}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-a", "correct": false}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-a", "correct": false}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-b", "correct": true}},
+
+===== learning\runtime\assessment_test.go : 71 =====
+func TestBuildAssessmentKeepsLowAccuracyAtIntroduced(t *testing.T) {
+	events := []Event{
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-a", "correct": true}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-a", "correct": false}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-a", "correct": false}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-b", "correct": true}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-b", "correct": false}},
+
+===== learning\runtime\assessment_test.go : 72 =====
+	events := []Event{
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-a", "correct": true}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-a", "correct": false}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-a", "correct": false}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-b", "correct": true}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-b", "correct": false}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-b", "correct": false}},
+
+===== learning\runtime\assessment_test.go : 73 =====
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-a", "correct": true}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-a", "correct": false}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-a", "correct": false}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-b", "correct": true}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-b", "correct": false}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-b", "correct": false}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-b", "correct": false}},
+
+===== learning\runtime\assessment_test.go : 74 =====
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-a", "correct": false}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-a", "correct": false}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-b", "correct": true}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-b", "correct": false}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-b", "correct": false}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-b", "correct": false}},
+	}
+
+===== learning\runtime\assessment_test.go : 75 =====
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-a", "correct": false}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-b", "correct": true}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-b", "correct": false}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-b", "correct": false}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-b", "correct": false}},
+	}
+	got := BuildAssessment(events)
+
+===== learning\runtime\assessment_test.go : 76 =====
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-b", "correct": true}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-b", "correct": false}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-b", "correct": false}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-b", "correct": false}},
+	}
+	got := BuildAssessment(events)
+	if len(got.Operations) != 1 {
+
+===== learning\runtime\assessment_test.go : 78 =====
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-b", "correct": false}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-b", "correct": false}},
+	}
+	got := BuildAssessment(events)
+	if len(got.Operations) != 1 {
+		t.Fatalf("want one operation, got %d", len(got.Operations))
+	}
+
+===== learning\runtime\assessment_test.go : 91 =====
+	}
+}
+
+func TestBuildAssessmentNeedsTwoCorrectResponsesForDeveloping(t *testing.T) {
+	events := []Event{
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-a", "correct": false}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-b", "correct": true}},
+
+===== learning\runtime\assessment_test.go : 93 =====
+
+func TestBuildAssessmentNeedsTwoCorrectResponsesForDeveloping(t *testing.T) {
+	events := []Event{
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-a", "correct": false}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-b", "correct": true}},
+	}
+	got := BuildAssessment(events)
+
+===== learning\runtime\assessment_test.go : 94 =====
+func TestBuildAssessmentNeedsTwoCorrectResponsesForDeveloping(t *testing.T) {
+	events := []Event{
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-a", "correct": false}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-b", "correct": true}},
+	}
+	got := BuildAssessment(events)
+	if got.Operations[0].Level != MasteryIntroduced {
+
+===== learning\runtime\assessment_test.go : 96 =====
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-a", "correct": false}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-b", "correct": true}},
+	}
+	got := BuildAssessment(events)
+	if got.Operations[0].Level != MasteryIntroduced {
+		t.Fatalf("a single correct response is insufficient for developing, got %s", got.Operations[0].Level)
+	}
+
+===== learning\runtime\assessment_test.go : 101 =====
+		t.Fatalf("a single correct response is insufficient for developing, got %s", got.Operations[0].Level)
+	}
+}
+func TestBuildAssessmentSeparatesSameOperationAcrossSkills(
+    t *testing.T,
+) {
+    events := []Event{
+
+===== learning\runtime\assessment_test.go : 106 =====
+) {
+    events := []Event{
+        {
+            Type: "answer_submitted",
+            Payload: map[string]any{
+                "skill":     "silhouette",
+                "operation": "recognize",
+
+===== learning\runtime\assessment_test.go : 115 =====
+            },
+        },
+        {
+            Type: "answer_submitted",
+            Payload: map[string]any{
+                "skill":     "length",
+                "operation": "recognize",
+
+===== learning\runtime\assessment_test.go : 125 =====
+        },
+    }
+
+    got := BuildAssessment(events)
+
+    if len(got.Operations) != 2 {
+        t.Fatalf(
+
+===== learning\runtime\assessment_test.go : 157 =====
+    }
+}
+
+func TestBuildAssessmentForSkillsIncludesNotAssessed(t *testing.T) {
+    events := []Event{
+        {
+            Type: "answer_submitted",
+
+===== learning\runtime\assessment_test.go : 160 =====
+func TestBuildAssessmentForSkillsIncludesNotAssessed(t *testing.T) {
+    events := []Event{
+        {
+            Type: "answer_submitted",
+            Payload: map[string]any{
+                "skill":      "silhouette",
+                "operation":  "recognize",
+
+===== learning\runtime\assessment_test.go : 176 =====
+        "neckline",
+    }
+
+    got := BuildAssessmentForSkills(events, skills)
+
+    if len(got.Skills) != 3 {
+        t.Fatalf("expected 3 skills, got %d", len(got.Skills))
+
+===== learning\runtime\development.go : 40 =====
+		switch event.Type {
+		case "hint_used":
+			result.HintsUsed++
+		case "mentoring_generated":
+			result.MentoringActions++
+		case "retry_used":
+			result.Retries++
+
+===== learning\runtime\development.go : 44 =====
+			result.MentoringActions++
+		case "retry_used":
+			result.Retries++
+		case "answer_submitted":
+			if event.Payload == nil {
+				continue
+			}
+
+===== learning\runtime\development_test.go : 7 =====
+
+func TestBuildDevelopmentCountsRecoveryAndBreadth(t *testing.T) {
+	events := []Event{
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify", "correct": false, "exerciseId": "ex-1"}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify", "correct": true, "exerciseId": "ex-1"}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "classify", "correct": true, "exerciseId": "ex-2"}},
+		{Type: "screen_opened"},
+
+===== learning\runtime\development_test.go : 8 =====
+func TestBuildDevelopmentCountsRecoveryAndBreadth(t *testing.T) {
+	events := []Event{
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify", "correct": false, "exerciseId": "ex-1"}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify", "correct": true, "exerciseId": "ex-1"}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "classify", "correct": true, "exerciseId": "ex-2"}},
+		{Type: "screen_opened"},
+	}
+
+===== learning\runtime\development_test.go : 9 =====
+	events := []Event{
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify", "correct": false, "exerciseId": "ex-1"}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify", "correct": true, "exerciseId": "ex-1"}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "classify", "correct": true, "exerciseId": "ex-2"}},
+		{Type: "screen_opened"},
+	}
+	got := BuildDevelopment(events)
+
+===== learning\runtime\development_test.go : 27 =====
+	metrics.OnAnswer(false)
+	metrics.OnAnswer(false)
+	last := &Evaluation{Operation: "differentiate", Correct: false}
+	got := BuildMentoring(last, metrics, AssessmentSnapshot{Operations: []OperationAssessment{{Operation: "differentiate", Level: MasteryDeveloping, Recommendation: "continue_practice"}}})
+	if got == nil || got.Kind != "reframe" || got.Focus != "differentiate" {
+		t.Fatalf("unexpected mentoring response: %+v", got)
+	}
+
+===== learning\runtime\development_test.go : 42 =====
+func TestBuildMentoringUsesAssessmentForChallengeDecision(t *testing.T) {
+	metrics := NewMetrics()
+	got := BuildMentoring(&Evaluation{Operation: "identify", Correct: true}, metrics, AssessmentSnapshot{
+		Operations: []OperationAssessment{{Operation: "identify", Level: MasteryProficient, Recommendation: "check_transfer"}},
+	})
+	if got == nil || got.Kind != "increase_challenge" || got.MasteryLevel != MasteryProficient || got.Recommendation != "check_transfer" {
+		t.Fatalf("mentoring did not use assessment: %+v", got)
+
+===== learning\runtime\development_test.go : 52 =====
+func TestBuildDevelopmentIncludesHintsMentoringRetriesAndUnitRecovery(t *testing.T) {
+	events := []Event{
+		{Type: "hint_used", UnitID: "u1"},
+		{Type: "answer_submitted", UnitID: "u1", Payload: map[string]any{"operation": "identify", "correct": false, "exerciseId": "ex1"}},
+		{Type: "retry_used", UnitID: "u1"},
+		{Type: "mentoring_generated", UnitID: "u1", Payload: map[string]any{"kind": "targeted_hint"}},
+		{Type: "answer_submitted", UnitID: "u1", Payload: map[string]any{"operation": "identify", "correct": true, "exerciseId": "ex1"}},
+
+===== learning\runtime\development_test.go : 54 =====
+		{Type: "hint_used", UnitID: "u1"},
+		{Type: "answer_submitted", UnitID: "u1", Payload: map[string]any{"operation": "identify", "correct": false, "exerciseId": "ex1"}},
+		{Type: "retry_used", UnitID: "u1"},
+		{Type: "mentoring_generated", UnitID: "u1", Payload: map[string]any{"kind": "targeted_hint"}},
+		{Type: "answer_submitted", UnitID: "u1", Payload: map[string]any{"operation": "identify", "correct": true, "exerciseId": "ex1"}},
+	}
+	got := BuildDevelopment(events)
+
+===== learning\runtime\development_test.go : 55 =====
+		{Type: "answer_submitted", UnitID: "u1", Payload: map[string]any{"operation": "identify", "correct": false, "exerciseId": "ex1"}},
+		{Type: "retry_used", UnitID: "u1"},
+		{Type: "mentoring_generated", UnitID: "u1", Payload: map[string]any{"kind": "targeted_hint"}},
+		{Type: "answer_submitted", UnitID: "u1", Payload: map[string]any{"operation": "identify", "correct": true, "exerciseId": "ex1"}},
+	}
+	got := BuildDevelopment(events)
+	if got.HintsUsed != 1 || got.MentoringActions != 1 || got.Retries != 1 || got.RecoveryCount != 1 || got.RecoveredUnits != 1 {
+
+===== learning\runtime\exercise.go : 11 =====
+
+// ─── Модель ──────────────────────────────────────────────
+
+type Exercise struct {
+	ID        string `json:"id"`
+	Version   string `json:"version"`
+	Type      string `json:"type"`
+
+===== learning\runtime\exercise.go : 74 =====
+	EvaluationPartial EvaluationResult = "partial"
+)
+
+type Evaluation struct {
+	ExerciseID    string           `json:"exerciseId"`
+	ElementID     string           `json:"elementId"`
+	Operation     string           `json:"operation"`
+
+===== learning\runtime\learning_runtime.go : 262 =====
+	if r.Metrics != nil {
+		r.Metrics.OnAttempt()
+		r.Metrics.OnAnswer(evaluation.Correct)
+		r.Metrics.LogEvent("answer_submitted", unit.ID, map[string]any{
+			"correct":        evaluation.Correct,
+			"exerciseId":     evaluation.ExerciseID,
+			"skill":          evaluation.Skill,
+
+===== learning\runtime\learning_runtime.go : 276 =====
+			"basis":          evaluation.Basis,
+			"successMessage": evaluation.SuccessMessage,
+		})
+		assessment := BuildAssessment(r.Metrics.Events())
+		if mentoring := BuildMentoring(&evaluation, r.Metrics, assessment); mentoring != nil {
+			r.Metrics.LogEvent("mentoring_generated", unit.ID, map[string]any{
+				"kind": mentoring.Kind, "focus": mentoring.Focus, "message": mentoring.Message,
+
+===== learning\runtime\learning_runtime.go : 278 =====
+		})
+		assessment := BuildAssessment(r.Metrics.Events())
+		if mentoring := BuildMentoring(&evaluation, r.Metrics, assessment); mentoring != nil {
+			r.Metrics.LogEvent("mentoring_generated", unit.ID, map[string]any{
+				"kind": mentoring.Kind, "focus": mentoring.Focus, "message": mentoring.Message,
+				"masteryLevel": string(mentoring.MasteryLevel), "recommendation": mentoring.Recommendation,
+			})
+
+===== learning\runtime\learning_runtime.go : 805 =====
+	if r.Metrics == nil {
+		return nil
+	}
+	return BuildMentoring(r.LastEvaluation, r.Metrics, BuildAssessment(r.Metrics.Events()))
+}
+
+// Development returns observable learning indicators derived from answer events.
+
+===== learning\runtime\learning_runtime.go : 819 =====
+// Assessment returns a conservative summary of demonstrated operations.
+func (r *LearningRuntime) Assessment() AssessmentSnapshot {
+	if r == nil || r.Metrics == nil {
+		return AssessmentSnapshot{Operations: []OperationAssessment{}}
+	}
+	return BuildAssessment(r.Metrics.Events())
+}
+
+===== learning\runtime\learning_runtime.go : 821 =====
+	if r == nil || r.Metrics == nil {
+		return AssessmentSnapshot{Operations: []OperationAssessment{}}
+	}
+	return BuildAssessment(r.Metrics.Events())
+}
+
+// ProgressSnapshot returns the current unit-level route and completion state.
+
+===== learning\runtime\mentoring.go : 17 =====
+	if last == nil || metrics == nil {
+		return nil
+	}
+	var operationAssessment *OperationAssessment
+	for i := range assessment.Operations {
+		if assessment.Operations[i].Operation == last.Operation &&
+			(assessment.Operations[i].Skill == last.Skill ||
+
+===== learning\runtime\mentoring.go : 22 =====
+		if assessment.Operations[i].Operation == last.Operation &&
+			(assessment.Operations[i].Skill == last.Skill ||
+				last.Skill == "") {
+			operationAssessment = &assessment.Operations[i]
+			break
+		}
+	}
+
+===== learning\runtime\mentoring.go : 27 =====
+		}
+	}
+	response := &MentoringResponse{Focus: last.Operation, MasteryLevel: MasteryNotAssessed, Recommendation: "continue_practice"}
+	if operationAssessment != nil {
+		response.MasteryLevel = operationAssessment.Level
+		response.Recommendation = operationAssessment.Recommendation
+	}
+
+===== learning\runtime\mentoring.go : 28 =====
+	}
+	response := &MentoringResponse{Focus: last.Operation, MasteryLevel: MasteryNotAssessed, Recommendation: "continue_practice"}
+	if operationAssessment != nil {
+		response.MasteryLevel = operationAssessment.Level
+		response.Recommendation = operationAssessment.Recommendation
+	}
+	if !last.Correct {
+
+===== learning\runtime\mentoring.go : 29 =====
+	response := &MentoringResponse{Focus: last.Operation, MasteryLevel: MasteryNotAssessed, Recommendation: "continue_practice"}
+	if operationAssessment != nil {
+		response.MasteryLevel = operationAssessment.Level
+		response.Recommendation = operationAssessment.Recommendation
+	}
+	if !last.Correct {
+		if metrics.ConsecutiveWrong() >= 3 {
+
+===== learning\runtime\report.go : 104 =====
+	for i, event := range events {
+		item := LearningReportEvent{Index: i + 1, At: event.TS, Type: event.Type, UnitID: event.UnitID, UnitTitle: unitTitles[event.UnitID], Payload: event.Payload}
+		report.Timeline = append(report.Timeline, item)
+		if event.Type == "mentoring_generated" {
+			report.Mentoring = append(report.Mentoring, item)
+		}
+		if event.UnitID != "" && (event.Type == "screen_opened" || event.Type == "answer_submitted") {
+
+===== learning\runtime\report.go : 107 =====
+		if event.Type == "mentoring_generated" {
+			report.Mentoring = append(report.Mentoring, item)
+		}
+		if event.UnitID != "" && (event.Type == "screen_opened" || event.Type == "answer_submitted") {
+			visited[event.UnitID] = true
+		}
+		if event.Type == "answer_submitted" {
+
+===== learning\runtime\report.go : 110 =====
+		if event.UnitID != "" && (event.Type == "screen_opened" || event.Type == "answer_submitted") {
+			visited[event.UnitID] = true
+		}
+		if event.Type == "answer_submitted" {
+			report.Summary.Answers++
+			if correct, ok := event.Payload["correct"].(bool); ok {
+				if correct {
+
+===== learning\runtime\report.go : 203 =====
+		hasInitialDiagnostic = true
+	}
+	if !hasInitialDiagnostic {
+		report.Diagnostics = append(report.Diagnostics, ReportDiagnostic{Code: "initial_diagnostic_not_recorded", Severity: "info", Message: "В этой версии прохождения отдельное событие начальной диагностики не записано; оценка навыков строится по фактическим ответам."})
+	}
+	return report
+}
+
+===== learning\runtime\report_test.go : 12 =====
+	metrics := NewMetrics()
+	metrics.LogEvent("screen_opened", "unit-1", nil)
+	metrics.LogEvent("unit_context", "unit-1", map[string]any{"unitType": "exercise", "title": "Первый шаг", "screenId": "screen-1"})
+	metrics.LogEvent("answer_submitted", "unit-1", map[string]any{"operation": "identify", "exerciseId": "ex-1", "correct": false, "answer": "wrong"})
+	metrics.LogEvent("hint_used", "unit-1", map[string]any{"elementId": "answer-1"})
+	metrics.LogEvent("retry_used", "unit-1", map[string]any{"exerciseId": "ex-1"})
+	metrics.LogEvent("mentoring_generated", "unit-1", map[string]any{"kind": "targeted_hint", "focus": "identify", "masteryLevel": "introduced", "recommendation": "repeat_with_new_examples"})
+
+===== learning\runtime\report_test.go : 15 =====
+	metrics.LogEvent("answer_submitted", "unit-1", map[string]any{"operation": "identify", "exerciseId": "ex-1", "correct": false, "answer": "wrong"})
+	metrics.LogEvent("hint_used", "unit-1", map[string]any{"elementId": "answer-1"})
+	metrics.LogEvent("retry_used", "unit-1", map[string]any{"exerciseId": "ex-1"})
+	metrics.LogEvent("mentoring_generated", "unit-1", map[string]any{"kind": "targeted_hint", "focus": "identify", "masteryLevel": "introduced", "recommendation": "repeat_with_new_examples"})
+	metrics.LogEvent("route_decided", "unit-1", map[string]any{"fromUnitId": "unit-1", "toUnitId": "unit-2", "reason": "answer_incorrect"})
+
+	course := CourseDefinition{ID: "course-1", Version: "1", Title: "Тестовый курс", Entry: "unit-1", Units: []CourseUnit{
+
+===== learning — копия\runtime\assessment.go : 14 =====
+	MasteryProficient  MasteryLevel = "proficient"
+)
+
+type OperationAssessment struct {
+	Operation      string       `json:"operation"`
+	Level          MasteryLevel `json:"level"`
+	Attempts       int          `json:"attempts"`
+
+===== learning — копия\runtime\assessment.go : 26 =====
+}
+
+type AssessmentSnapshot struct {
+	Operations    []OperationAssessment `json:"operations"`
+	TotalAttempts int                   `json:"totalAttempts"`
+	TotalCorrect  int                   `json:"totalCorrect"`
+}
+
+===== learning — копия\runtime\assessment.go : 31 =====
+	TotalCorrect  int                   `json:"totalCorrect"`
+}
+
+// BuildAssessment derives a conservative view of demonstrated operations from
+// the runtime event log. It never promotes a learner to "mastered": the current
+// runtime does not yet capture transfer and independent-performance evidence.
+func BuildAssessment(events []Event) AssessmentSnapshot {
+
+===== learning — копия\runtime\assessment.go : 34 =====
+// BuildAssessment derives a conservative view of demonstrated operations from
+// the runtime event log. It never promotes a learner to "mastered": the current
+// runtime does not yet capture transfer and independent-performance evidence.
+func BuildAssessment(events []Event) AssessmentSnapshot {
+	type aggregate struct {
+		attempts  int
+		correct   int
+
+===== learning — копия\runtime\assessment.go : 41 =====
+		exercises map[string]struct{}
+	}
+	byOperation := make(map[string]*aggregate)
+	snapshot := AssessmentSnapshot{Operations: []OperationAssessment{}}
+
+	for _, event := range events {
+		if event.Type != "answer_submitted" || event.Payload == nil {
+
+===== learning — копия\runtime\assessment.go : 44 =====
+	snapshot := AssessmentSnapshot{Operations: []OperationAssessment{}}
+
+	for _, event := range events {
+		if event.Type != "answer_submitted" || event.Payload == nil {
+			continue
+		}
+		operation, _ := event.Payload["operation"].(string)
+
+===== learning — копия\runtime\assessment.go : 86 =====
+			level = MasteryProficient
+			recommendation = "check_transfer"
+		}
+		snapshot.Operations = append(snapshot.Operations, OperationAssessment{
+			Operation:      operation,
+			Level:          level,
+			Attempts:       a.attempts,
+
+===== learning — копия\runtime\assessment_test.go : 5 =====
+
+import "testing"
+
+func TestBuildAssessmentRequiresEvidenceAcrossExercises(t *testing.T) {
+	events := []Event{
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-a", "correct": true}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-a", "correct": true}},
+
+===== learning — копия\runtime\assessment_test.go : 7 =====
+
+func TestBuildAssessmentRequiresEvidenceAcrossExercises(t *testing.T) {
+	events := []Event{
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-a", "correct": true}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-a", "correct": true}},
+	}
+	got := BuildAssessment(events)
+
+===== learning — копия\runtime\assessment_test.go : 8 =====
+func TestBuildAssessmentRequiresEvidenceAcrossExercises(t *testing.T) {
+	events := []Event{
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-a", "correct": true}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-a", "correct": true}},
+	}
+	got := BuildAssessment(events)
+	if len(got.Operations) != 1 {
+
+===== learning — копия\runtime\assessment_test.go : 10 =====
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-a", "correct": true}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-a", "correct": true}},
+	}
+	got := BuildAssessment(events)
+	if len(got.Operations) != 1 {
+		t.Fatalf("want one operation, got %d", len(got.Operations))
+	}
+
+===== learning — копия\runtime\assessment_test.go : 19 =====
+	}
+
+	events = append(events,
+		Event{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-b", "correct": true}},
+	)
+	got = BuildAssessment(events)
+	if got.Operations[0].Level != MasteryProficient {
+
+===== learning — копия\runtime\assessment_test.go : 21 =====
+	events = append(events,
+		Event{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-b", "correct": true}},
+	)
+	got = BuildAssessment(events)
+	if got.Operations[0].Level != MasteryProficient {
+		t.Fatalf("expected proficiency after repeated success across two exercises, got %s", got.Operations[0].Level)
+	}
+
+===== learning — копия\runtime\assessment_test.go : 30 =====
+	}
+}
+
+func TestBuildAssessmentIgnoresUnrelatedEventsAndMalformedPayloads(t *testing.T) {
+	got := BuildAssessment([]Event{
+		{Type: "screen_opened", UnitID: "u1"},
+		{Type: "answer_submitted", Payload: map[string]any{"correct": true}},
+
+===== learning — копия\runtime\assessment_test.go : 31 =====
+}
+
+func TestBuildAssessmentIgnoresUnrelatedEventsAndMalformedPayloads(t *testing.T) {
+	got := BuildAssessment([]Event{
+		{Type: "screen_opened", UnitID: "u1"},
+		{Type: "answer_submitted", Payload: map[string]any{"correct": true}},
+	})
+
+===== learning — копия\runtime\assessment_test.go : 33 =====
+func TestBuildAssessmentIgnoresUnrelatedEventsAndMalformedPayloads(t *testing.T) {
+	got := BuildAssessment([]Event{
+		{Type: "screen_opened", UnitID: "u1"},
+		{Type: "answer_submitted", Payload: map[string]any{"correct": true}},
+	})
+	if got.TotalAttempts != 0 || len(got.Operations) != 0 {
+		t.Fatalf("unexpected assessment from non-evidence events: %+v", got)
+
+===== learning — копия\runtime\development.go : 28 =====
+	byOperation := make(map[string]*aggregate)
+	result := DevelopmentSnapshot{Operations: []DevelopmentOperation{}}
+	for _, event := range events {
+		if event.Type != "answer_submitted" || event.Payload == nil {
+			continue
+		}
+		operation, _ := event.Payload["operation"].(string)
+
+===== learning — копия\runtime\development_test.go : 7 =====
+
+func TestBuildDevelopmentCountsRecoveryAndBreadth(t *testing.T) {
+	events := []Event{
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify", "correct": false, "exerciseId": "ex-1"}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify", "correct": true, "exerciseId": "ex-1"}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "classify", "correct": true, "exerciseId": "ex-2"}},
+		{Type: "screen_opened"},
+
+===== learning — копия\runtime\development_test.go : 8 =====
+func TestBuildDevelopmentCountsRecoveryAndBreadth(t *testing.T) {
+	events := []Event{
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify", "correct": false, "exerciseId": "ex-1"}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify", "correct": true, "exerciseId": "ex-1"}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "classify", "correct": true, "exerciseId": "ex-2"}},
+		{Type: "screen_opened"},
+	}
+
+===== learning — копия\runtime\development_test.go : 9 =====
+	events := []Event{
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify", "correct": false, "exerciseId": "ex-1"}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify", "correct": true, "exerciseId": "ex-1"}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "classify", "correct": true, "exerciseId": "ex-2"}},
+		{Type: "screen_opened"},
+	}
+	got := BuildDevelopment(events)
+
+===== learning — копия\runtime\exercise.go : 11 =====
+
+// ─── Модель ──────────────────────────────────────────────
+
+type Exercise struct {
+	ID        string `json:"id"`
+	Version   string `json:"version"`
+	Type      string `json:"type"`
+
+===== learning — копия\runtime\exercise.go : 73 =====
+	EvaluationPartial EvaluationResult = "partial"
+)
+
+type Evaluation struct {
+	ExerciseID    string           `json:"exerciseId"`
+	ElementID     string           `json:"elementId"`
+	Operation     string           `json:"operation"`
+
+===== learning — копия\runtime\learning_runtime.go : 243 =====
+		r.Metrics.OnAttempt()
+		r.Metrics.OnAnswer(evaluation.Correct)
+		r.Metrics.LogEvent(
+			"answer_submitted",
+			unit.ID,
+			map[string]any{
+				"correct":    evaluation.Correct,
+
+===== learning — копия\runtime\learning_runtime.go : 703 =====
+// Assessment returns a conservative summary of demonstrated operations.
+func (r *LearningRuntime) Assessment() AssessmentSnapshot {
+	if r == nil || r.Metrics == nil {
+		return AssessmentSnapshot{Operations: []OperationAssessment{}}
+	}
+	return BuildAssessment(r.Metrics.Events())
+}
+
+===== learning — копия\runtime\learning_runtime.go : 705 =====
+	if r == nil || r.Metrics == nil {
+		return AssessmentSnapshot{Operations: []OperationAssessment{}}
+	}
+	return BuildAssessment(r.Metrics.Events())
+}
+
+// ProgressSnapshot returns the current unit-level route and completion state.
+
+===== learning — копия\runtime\progress.go : 85 =====
+    Target           string               `json:"target"`
+    Reason           string               `json:"reason"`
+    RemediationCycle int                  `json:"remediationCycle,omitempty"`
+    Assessment       *OperationAssessment `json:"assessment,omitempty"`
+}
+
+//////////////
+
+===== tmp\Новая папка\cmd\build-course\main.go : 179 =====
+	Data    map[string]any `json:"data"`
+}
+
+type Exercise struct {
+	ID              string            `json:"id"`
+	Version         string            `json:"version"`
+	Type            string            `json:"type"`
+
+===== tmp\Новая папка\cmd\generate-construction\main.go : 85 =====
+	Data    map[string]any `json:"data"`
+}
+
+type Exercise struct {
+	ID            string `json:"id"`
+	Version       string `json:"version"`
+	Type          string `json:"type"`
+
+===== tmp\Новая папка\internal\domain\models.go : 62 =====
+	LatencyMS int64 `json:"latency_ms,omitempty"`
+}
+
+type Evaluation struct {
+	Correct bool `json:"correct"`
+	Result string `json:"result"`
+	KnowledgeGap string `json:"knowledge_gap,omitempty"`
+
+===== tmp\Новая папка\learning\runtime\exercise.go : 11 =====
+
+// ─── Модель ──────────────────────────────────────────────
+
+type Exercise struct {
+	ID        string `json:"id"`
+	Version   string `json:"version"`
+	Type      string `json:"type"`
+
+===== tmp\Новая папка\learning\runtime\exercise.go : 73 =====
+	EvaluationPartial EvaluationResult = "partial"
+)
+
+type Evaluation struct {
+	ExerciseID    string           `json:"exerciseId"`
+	ElementID     string           `json:"elementId"`
+	Operation     string           `json:"operation"`
+
+===== tmp\Новая папка\learning\runtime\learning_runtime.go : 242 =====
+		r.Metrics.OnAttempt()
+		r.Metrics.OnAnswer(evaluation.Correct)
+		r.Metrics.LogEvent(
+			"answer_submitted",
+			unit.ID,
+			map[string]any{
+				"correct":   evaluation.Correct,
+
+===== tmp\Новая папка\Новая папка\cmd\build-course\main.go : 179 =====
+	Data    map[string]any `json:"data"`
+}
+
+type Exercise struct {
+	ID              string            `json:"id"`
+	Version         string            `json:"version"`
+	Type            string            `json:"type"`
+
+===== tmp\Новая папка\Новая папка\cmd\generate-construction\main.go : 85 =====
+	Data    map[string]any `json:"data"`
+}
+
+type Exercise struct {
+	ID            string `json:"id"`
+	Version       string `json:"version"`
+	Type          string `json:"type"`
+
+===== tmp\Новая папка\Новая папка\internal\domain\models.go : 62 =====
+	LatencyMS int64 `json:"latency_ms,omitempty"`
+}
+
+type Evaluation struct {
+	Correct bool `json:"correct"`
+	Result string `json:"result"`
+	KnowledgeGap string `json:"knowledge_gap,omitempty"`
+
+===== tmp\Новая папка\Новая папка\learning\runtime\assessment.go : 15 =====
+	MasteryMastered    MasteryLevel = "mastered"
+)
+
+type OperationAssessment struct {
+	Operation      string       `json:"operation"`
+	Level          MasteryLevel `json:"level"`
+	Attempts       int          `json:"attempts"`
+
+===== tmp\Новая папка\Новая папка\learning\runtime\assessment.go : 27 =====
+}
+
+type AssessmentSnapshot struct {
+	Operations    []OperationAssessment `json:"operations"`
+	TotalAttempts int                   `json:"totalAttempts"`
+	TotalCorrect  int                   `json:"totalCorrect"`
+}
+
+===== tmp\Новая папка\Новая папка\learning\runtime\assessment.go : 32 =====
+	TotalCorrect  int                   `json:"totalCorrect"`
+}
+
+// BuildAssessment derives a conservative view of demonstrated operations from
+// the runtime event log. It never promotes a learner to "mastered": the current
+// runtime does not yet capture transfer and independent-performance evidence.
+func BuildAssessment(events []Event) AssessmentSnapshot {
+
+===== tmp\Новая папка\Новая папка\learning\runtime\assessment.go : 35 =====
+// BuildAssessment derives a conservative view of demonstrated operations from
+// the runtime event log. It never promotes a learner to "mastered": the current
+// runtime does not yet capture transfer and independent-performance evidence.
+func BuildAssessment(events []Event) AssessmentSnapshot {
+	type aggregate struct {
+		attempts  int
+		correct   int
+
+===== tmp\Новая папка\Новая папка\learning\runtime\assessment.go : 42 =====
+		exercises map[string]struct{}
+	}
+	byOperation := make(map[string]*aggregate)
+	snapshot := AssessmentSnapshot{Operations: []OperationAssessment{}}
+
+	for _, event := range events {
+		if event.Type != "answer_submitted" || event.Payload == nil {
+
+===== tmp\Новая папка\Новая папка\learning\runtime\assessment.go : 45 =====
+	snapshot := AssessmentSnapshot{Operations: []OperationAssessment{}}
+
+	for _, event := range events {
+		if event.Type != "answer_submitted" || event.Payload == nil {
+			continue
+		}
+		operation, _ := event.Payload["operation"].(string)
+
+===== tmp\Новая папка\Новая папка\learning\runtime\assessment.go : 89 =====
+			level = MasteryProficient
+			recommendation = "check_transfer"
+		}
+		snapshot.Operations = append(snapshot.Operations, OperationAssessment{
+			Operation:      operation,
+			Level:          level,
+			Attempts:       a.attempts,
+
+===== tmp\Новая папка\Новая папка\learning\runtime\assessment_test.go : 5 =====
+
+import "testing"
+
+func TestBuildAssessmentRequiresEvidenceAcrossExercises(t *testing.T) {
+	events := []Event{
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-a", "correct": true}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-a", "correct": true}},
+
+===== tmp\Новая папка\Новая папка\learning\runtime\assessment_test.go : 7 =====
+
+func TestBuildAssessmentRequiresEvidenceAcrossExercises(t *testing.T) {
+	events := []Event{
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-a", "correct": true}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-a", "correct": true}},
+	}
+	got := BuildAssessment(events)
+
+===== tmp\Новая папка\Новая папка\learning\runtime\assessment_test.go : 8 =====
+func TestBuildAssessmentRequiresEvidenceAcrossExercises(t *testing.T) {
+	events := []Event{
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-a", "correct": true}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-a", "correct": true}},
+	}
+	got := BuildAssessment(events)
+	if len(got.Operations) != 1 {
+
+===== tmp\Новая папка\Новая папка\learning\runtime\assessment_test.go : 10 =====
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-a", "correct": true}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-a", "correct": true}},
+	}
+	got := BuildAssessment(events)
+	if len(got.Operations) != 1 {
+		t.Fatalf("want one operation, got %d", len(got.Operations))
+	}
+
+===== tmp\Новая папка\Новая папка\learning\runtime\assessment_test.go : 19 =====
+	}
+
+	events = append(events,
+		Event{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-b", "correct": true}},
+	)
+	got = BuildAssessment(events)
+	if got.Operations[0].Level != MasteryProficient {
+
+===== tmp\Новая папка\Новая папка\learning\runtime\assessment_test.go : 21 =====
+	events = append(events,
+		Event{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-b", "correct": true}},
+	)
+	got = BuildAssessment(events)
+	if got.Operations[0].Level != MasteryProficient {
+		t.Fatalf("expected proficiency after repeated success across two exercises, got %s", got.Operations[0].Level)
+	}
+
+===== tmp\Новая папка\Новая папка\learning\runtime\assessment_test.go : 30 =====
+	}
+}
+
+func TestBuildAssessmentIgnoresUnrelatedEventsAndMalformedPayloads(t *testing.T) {
+	got := BuildAssessment([]Event{
+		{Type: "screen_opened", UnitID: "u1"},
+		{Type: "answer_submitted", Payload: map[string]any{"correct": true}},
+
+===== tmp\Новая папка\Новая папка\learning\runtime\assessment_test.go : 31 =====
+}
+
+func TestBuildAssessmentIgnoresUnrelatedEventsAndMalformedPayloads(t *testing.T) {
+	got := BuildAssessment([]Event{
+		{Type: "screen_opened", UnitID: "u1"},
+		{Type: "answer_submitted", Payload: map[string]any{"correct": true}},
+	})
+
+===== tmp\Новая папка\Новая папка\learning\runtime\assessment_test.go : 33 =====
+func TestBuildAssessmentIgnoresUnrelatedEventsAndMalformedPayloads(t *testing.T) {
+	got := BuildAssessment([]Event{
+		{Type: "screen_opened", UnitID: "u1"},
+		{Type: "answer_submitted", Payload: map[string]any{"correct": true}},
+	})
+	if got.TotalAttempts != 0 || len(got.Operations) != 0 {
+		t.Fatalf("unexpected assessment from non-evidence events: %+v", got)
+
+===== tmp\Новая папка\Новая папка\learning\runtime\assessment_test.go : 40 =====
+	}
+}
+
+func TestBuildAssessmentDoesNotPromoteRepeatedIncorrectAnswers(t *testing.T) {
+	events := []Event{
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-a", "correct": false}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-b", "correct": false}},
+
+===== tmp\Новая папка\Новая папка\learning\runtime\assessment_test.go : 42 =====
+
+func TestBuildAssessmentDoesNotPromoteRepeatedIncorrectAnswers(t *testing.T) {
+	events := []Event{
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-a", "correct": false}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-b", "correct": false}},
+	}
+	got := BuildAssessment(events)
+
+===== tmp\Новая папка\Новая папка\learning\runtime\assessment_test.go : 43 =====
+func TestBuildAssessmentDoesNotPromoteRepeatedIncorrectAnswers(t *testing.T) {
+	events := []Event{
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-a", "correct": false}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-b", "correct": false}},
+	}
+	got := BuildAssessment(events)
+	if len(got.Operations) != 1 {
+
+===== tmp\Новая папка\Новая папка\learning\runtime\assessment_test.go : 45 =====
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-a", "correct": false}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-b", "correct": false}},
+	}
+	got := BuildAssessment(events)
+	if len(got.Operations) != 1 {
+		t.Fatalf("want one operation, got %d", len(got.Operations))
+	}
+
+===== tmp\Новая папка\Новая папка\learning\runtime\assessment_test.go : 57 =====
+	}
+}
+
+func TestBuildAssessmentSingleSuccessRemainsIntroduced(t *testing.T) {
+	events := []Event{
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-a", "correct": false}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-b", "correct": true}},
+
+===== tmp\Новая папка\Новая папка\learning\runtime\assessment_test.go : 59 =====
+
+func TestBuildAssessmentSingleSuccessRemainsIntroduced(t *testing.T) {
+	events := []Event{
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-a", "correct": false}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-b", "correct": true}},
+	}
+	got := BuildAssessment(events)
+
+===== tmp\Новая папка\Новая папка\learning\runtime\assessment_test.go : 60 =====
+func TestBuildAssessmentSingleSuccessRemainsIntroduced(t *testing.T) {
+	events := []Event{
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-a", "correct": false}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-b", "correct": true}},
+	}
+	got := BuildAssessment(events)
+	if got.Operations[0].Level != MasteryIntroduced {
+
+===== tmp\Новая папка\Новая папка\learning\runtime\assessment_test.go : 62 =====
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-a", "correct": false}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-b", "correct": true}},
+	}
+	got := BuildAssessment(events)
+	if got.Operations[0].Level != MasteryIntroduced {
+		t.Fatalf("one successful response is insufficient for developing, got %s", got.Operations[0].Level)
+	}
+
+===== tmp\Новая папка\Новая папка\learning\runtime\assessment_test.go : 68 =====
+	}
+}
+
+func TestBuildAssessmentKeepsLowAccuracyAtIntroduced(t *testing.T) {
+	events := []Event{
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-a", "correct": true}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-a", "correct": false}},
+
+===== tmp\Новая папка\Новая папка\learning\runtime\assessment_test.go : 70 =====
+
+func TestBuildAssessmentKeepsLowAccuracyAtIntroduced(t *testing.T) {
+	events := []Event{
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-a", "correct": true}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-a", "correct": false}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-a", "correct": false}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-b", "correct": true}},
+
+===== tmp\Новая папка\Новая папка\learning\runtime\assessment_test.go : 71 =====
+func TestBuildAssessmentKeepsLowAccuracyAtIntroduced(t *testing.T) {
+	events := []Event{
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-a", "correct": true}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-a", "correct": false}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-a", "correct": false}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-b", "correct": true}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-b", "correct": false}},
+
+===== tmp\Новая папка\Новая папка\learning\runtime\assessment_test.go : 72 =====
+	events := []Event{
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-a", "correct": true}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-a", "correct": false}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-a", "correct": false}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-b", "correct": true}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-b", "correct": false}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-b", "correct": false}},
+
+===== tmp\Новая папка\Новая папка\learning\runtime\assessment_test.go : 73 =====
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-a", "correct": true}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-a", "correct": false}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-a", "correct": false}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-b", "correct": true}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-b", "correct": false}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-b", "correct": false}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-b", "correct": false}},
+
+===== tmp\Новая папка\Новая папка\learning\runtime\assessment_test.go : 74 =====
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-a", "correct": false}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-a", "correct": false}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-b", "correct": true}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-b", "correct": false}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-b", "correct": false}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-b", "correct": false}},
+	}
+
+===== tmp\Новая папка\Новая папка\learning\runtime\assessment_test.go : 75 =====
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-a", "correct": false}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-b", "correct": true}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-b", "correct": false}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-b", "correct": false}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-b", "correct": false}},
+	}
+	got := BuildAssessment(events)
+
+===== tmp\Новая папка\Новая папка\learning\runtime\assessment_test.go : 76 =====
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-b", "correct": true}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-b", "correct": false}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-b", "correct": false}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-b", "correct": false}},
+	}
+	got := BuildAssessment(events)
+	if len(got.Operations) != 1 {
+
+===== tmp\Новая папка\Новая папка\learning\runtime\assessment_test.go : 78 =====
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-b", "correct": false}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-b", "correct": false}},
+	}
+	got := BuildAssessment(events)
+	if len(got.Operations) != 1 {
+		t.Fatalf("want one operation, got %d", len(got.Operations))
+	}
+
+===== tmp\Новая папка\Новая папка\learning\runtime\assessment_test.go : 91 =====
+	}
+}
+
+func TestBuildAssessmentNeedsTwoCorrectResponsesForDeveloping(t *testing.T) {
+	events := []Event{
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-a", "correct": false}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-b", "correct": true}},
+
+===== tmp\Новая папка\Новая папка\learning\runtime\assessment_test.go : 93 =====
+
+func TestBuildAssessmentNeedsTwoCorrectResponsesForDeveloping(t *testing.T) {
+	events := []Event{
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-a", "correct": false}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-b", "correct": true}},
+	}
+	got := BuildAssessment(events)
+
+===== tmp\Новая папка\Новая папка\learning\runtime\assessment_test.go : 94 =====
+func TestBuildAssessmentNeedsTwoCorrectResponsesForDeveloping(t *testing.T) {
+	events := []Event{
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-a", "correct": false}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-b", "correct": true}},
+	}
+	got := BuildAssessment(events)
+	if got.Operations[0].Level != MasteryIntroduced {
+
+===== tmp\Новая папка\Новая папка\learning\runtime\assessment_test.go : 96 =====
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-a", "correct": false}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-b", "correct": true}},
+	}
+	got := BuildAssessment(events)
+	if got.Operations[0].Level != MasteryIntroduced {
+		t.Fatalf("a single correct response is insufficient for developing, got %s", got.Operations[0].Level)
+	}
+
+===== tmp\Новая папка\Новая папка\learning\runtime\development.go : 28 =====
+	byOperation := make(map[string]*aggregate)
+	result := DevelopmentSnapshot{Operations: []DevelopmentOperation{}}
+	for _, event := range events {
+		if event.Type != "answer_submitted" || event.Payload == nil {
+			continue
+		}
+		operation, _ := event.Payload["operation"].(string)
+
+===== tmp\Новая папка\Новая папка\learning\runtime\development_test.go : 7 =====
+
+func TestBuildDevelopmentCountsRecoveryAndBreadth(t *testing.T) {
+	events := []Event{
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify", "correct": false, "exerciseId": "ex-1"}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify", "correct": true, "exerciseId": "ex-1"}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "classify", "correct": true, "exerciseId": "ex-2"}},
+		{Type: "screen_opened"},
+
+===== tmp\Новая папка\Новая папка\learning\runtime\development_test.go : 8 =====
+func TestBuildDevelopmentCountsRecoveryAndBreadth(t *testing.T) {
+	events := []Event{
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify", "correct": false, "exerciseId": "ex-1"}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify", "correct": true, "exerciseId": "ex-1"}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "classify", "correct": true, "exerciseId": "ex-2"}},
+		{Type: "screen_opened"},
+	}
+
+===== tmp\Новая папка\Новая папка\learning\runtime\development_test.go : 9 =====
+	events := []Event{
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify", "correct": false, "exerciseId": "ex-1"}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify", "correct": true, "exerciseId": "ex-1"}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "classify", "correct": true, "exerciseId": "ex-2"}},
+		{Type: "screen_opened"},
+	}
+	got := BuildDevelopment(events)
+
+===== tmp\Новая папка\Новая папка\learning\runtime\exercise.go : 11 =====
+
+// ─── Модель ──────────────────────────────────────────────
+
+type Exercise struct {
+	ID        string `json:"id"`
+	Version   string `json:"version"`
+	Type      string `json:"type"`
+
+===== tmp\Новая папка\Новая папка\learning\runtime\exercise.go : 73 =====
+	EvaluationPartial EvaluationResult = "partial"
+)
+
+type Evaluation struct {
+	ExerciseID    string           `json:"exerciseId"`
+	ElementID     string           `json:"elementId"`
+	Operation     string           `json:"operation"`
+
+===== tmp\Новая папка\Новая папка\learning\runtime\learning_runtime.go : 249 =====
+	if r.Metrics != nil {
+		r.Metrics.OnAttempt()
+		r.Metrics.OnAnswer(evaluation.Correct)
+		r.Metrics.LogEvent("answer_submitted", unit.ID, map[string]any{
+			"correct": evaluation.Correct, "exerciseId": evaluation.ExerciseID,
+			"operation": evaluation.Operation, "elementId": input.ElementID,
+			"answer": input.Answer, "optionId": input.OptionID, "result": evaluation.Result,
+
+===== tmp\Новая папка\Новая папка\learning\runtime\learning_runtime.go : 257 =====
+			"basis": evaluation.Basis, "successMessage": evaluation.SuccessMessage,
+		})
+		if mentoring := BuildMentoring(&evaluation, r.Metrics); mentoring != nil {
+			r.Metrics.LogEvent("mentoring_generated", unit.ID, map[string]any{
+				"kind": mentoring.Kind, "focus": mentoring.Focus, "message": mentoring.Message,
+			})
+		}
+
+===== tmp\Новая папка\Новая папка\learning\runtime\learning_runtime.go : 760 =====
+// Assessment returns a conservative summary of demonstrated operations.
+func (r *LearningRuntime) Assessment() AssessmentSnapshot {
+	if r == nil || r.Metrics == nil {
+		return AssessmentSnapshot{Operations: []OperationAssessment{}}
+	}
+	return BuildAssessment(r.Metrics.Events())
+}
+
+===== tmp\Новая папка\Новая папка\learning\runtime\learning_runtime.go : 762 =====
+	if r == nil || r.Metrics == nil {
+		return AssessmentSnapshot{Operations: []OperationAssessment{}}
+	}
+	return BuildAssessment(r.Metrics.Events())
+}
+
+// ProgressSnapshot returns the current unit-level route and completion state.
+
+===== tmp\Новая папка\Новая папка\learning\runtime\report.go : 100 =====
+	for i, event := range events {
+		item := LearningReportEvent{Index: i + 1, At: event.TS, Type: event.Type, UnitID: event.UnitID, UnitTitle: unitTitles[event.UnitID], Payload: event.Payload}
+		report.Timeline = append(report.Timeline, item)
+		if event.Type == "mentoring_generated" {
+			report.Mentoring = append(report.Mentoring, item)
+		}
+		if event.UnitID != "" && (event.Type == "screen_opened" || event.Type == "answer_submitted") {
+
+===== tmp\Новая папка\Новая папка\learning\runtime\report.go : 103 =====
+		if event.Type == "mentoring_generated" {
+			report.Mentoring = append(report.Mentoring, item)
+		}
+		if event.UnitID != "" && (event.Type == "screen_opened" || event.Type == "answer_submitted") {
+			visited[event.UnitID] = true
+		}
+		if event.Type == "answer_submitted" {
+
+===== tmp\Новая папка\Новая папка\learning\runtime\report.go : 106 =====
+		if event.UnitID != "" && (event.Type == "screen_opened" || event.Type == "answer_submitted") {
+			visited[event.UnitID] = true
+		}
+		if event.Type == "answer_submitted" {
+			report.Summary.Answers++
+			if correct, ok := event.Payload["correct"].(bool); ok {
+				if correct {
+
+===== tmp\Новая папка\Новая папка\learning\runtime\report.go : 178 =====
+		hasInitialDiagnostic = true
+	}
+	if !hasInitialDiagnostic {
+		report.Diagnostics = append(report.Diagnostics, ReportDiagnostic{Code: "initial_diagnostic_not_recorded", Severity: "info", Message: "В этой версии прохождения отдельное событие начальной диагностики не записано; оценка навыков строится по фактическим ответам."})
+	}
+	return report
+}
+
+===== tmp\Новая папка\Новая папка\learning\runtime\report_test.go : 12 =====
+	metrics := NewMetrics()
+	metrics.LogEvent("screen_opened", "unit-1", nil)
+	metrics.LogEvent("unit_context", "unit-1", map[string]any{"unitType": "exercise", "title": "Первый шаг", "screenId": "screen-1"})
+	metrics.LogEvent("answer_submitted", "unit-1", map[string]any{"operation": "identify", "exerciseId": "ex-1", "correct": false, "answer": "wrong"})
+	metrics.LogEvent("mentoring_generated", "unit-1", map[string]any{"kind": "targeted_hint", "focus": "identify"})
+	metrics.LogEvent("route_decided", "unit-1", map[string]any{"fromUnitId": "unit-1", "toUnitId": "unit-2", "reason": "answer_incorrect"})
+
+
+===== tmp\Новая папка\Новая папка\learning\runtime\report_test.go : 13 =====
+	metrics.LogEvent("screen_opened", "unit-1", nil)
+	metrics.LogEvent("unit_context", "unit-1", map[string]any{"unitType": "exercise", "title": "Первый шаг", "screenId": "screen-1"})
+	metrics.LogEvent("answer_submitted", "unit-1", map[string]any{"operation": "identify", "exerciseId": "ex-1", "correct": false, "answer": "wrong"})
+	metrics.LogEvent("mentoring_generated", "unit-1", map[string]any{"kind": "targeted_hint", "focus": "identify"})
+	metrics.LogEvent("route_decided", "unit-1", map[string]any{"fromUnitId": "unit-1", "toUnitId": "unit-2", "reason": "answer_incorrect"})
+
+	course := CourseDefinition{ID: "course-1", Version: "1", Title: "Тестовый курс", Entry: "unit-1", Units: []CourseUnit{
+
+===== tmp\Новая папка\Новая папка (2)\cmd\build-course\main.go : 179 =====
+	Data    map[string]any `json:"data"`
+}
+
+type Exercise struct {
+	ID              string            `json:"id"`
+	Version         string            `json:"version"`
+	Type            string            `json:"type"`
+
+===== tmp\Новая папка\Новая папка (2)\cmd\generate-construction\main.go : 85 =====
+	Data    map[string]any `json:"data"`
+}
+
+type Exercise struct {
+	ID            string `json:"id"`
+	Version       string `json:"version"`
+	Type          string `json:"type"`
+
+===== tmp\Новая папка\Новая папка (2)\internal\contentproduction\compiler.go : 14 =====
+	Course     RuntimeCourse               `json:"course"`
+	Screens    map[string]json.RawMessage  `json:"screens"`
+	Contents   map[string]RuntimeContent   `json:"contents"`
+	Exercises  map[string]RuntimeExercise  `json:"exercises"`
+	PhotoSlots map[string]RuntimePhotoSlot `json:"photo_slots"`
+}
+type RuntimeCourse struct {
+
+===== tmp\Новая папка\Новая папка (2)\internal\contentproduction\compiler.go : 40 =====
+	Version string         `json:"version"`
+	Data    map[string]any `json:"data"`
+}
+type RuntimeExercise struct {
+	ID              string            `json:"id"`
+	Version         string            `json:"version"`
+	Type            string            `json:"type"`
+
+===== tmp\Новая папка\Новая папка (2)\internal\contentproduction\compiler.go : 88 =====
+	if len(screens) == 0 {
+		return RuntimeBundle{}, fmt.Errorf("runtime screens are empty")
+	}
+	b := RuntimeBundle{Course: RuntimeCourse{ID: s.Course.ID, Version: s.Course.Version, Title: s.Course.Title, Entry: s.Assembly.Entry}, Screens: screens, Contents: map[string]RuntimeContent{}, Exercises: map[string]RuntimeExercise{}, PhotoSlots: map[string]RuntimePhotoSlot{}}
+	materialByID := map[string]struct {
+		lesson   Lesson
+		material Material
+
+===== tmp\Новая папка\Новая папка (2)\internal\contentproduction\compiler.go : 194 =====
+			if e.Quality.Difficulty != "" || e.Quality.VariantGroup != "" || e.Quality.DiagnosticTarget != "" || e.Quality.Hint != "" || e.Quality.Rationale != "" || len(e.Quality.DistractorRationales) > 0 {
+				data["exercise_quality"] = e.Quality
+			}
+			ex := RuntimeExercise{ID: e.ID, Version: s.Course.Version, Type: runtimeInteractionType(e.InteractionType), Operation: e.Operation, SuccessMessage: e.Feedback.Correct}
+			if v, ok := e.InteractionData["mode"].(string); ok {
+				ex.Mode = v
+			}
+
+===== tmp\Новая папка\Новая папка (2)\internal\contentproduction\quality_test.go : 9 =====
+)
+
+func TestRuntimeBundleRejectsMissingReferences(t *testing.T) {
+	b := RuntimeBundle{Course: RuntimeCourse{ID: "c", Version: "1", Entry: "u", Units: []RuntimeUnit{{ID: "u", Screen: "missing", Content: "missing", Next: ptr("absent")}}}, Screens: map[string]json.RawMessage{}, Contents: map[string]RuntimeContent{}, Exercises: map[string]RuntimeExercise{}, PhotoSlots: map[string]RuntimePhotoSlot{}}
+	if len(ValidateRuntimeBundle(b)) < 3 {
+		t.Fatal("expected missing screen/content/navigation errors")
+	}
+
+===== tmp\Новая папка\Новая папка (2)\internal\contentproduction\spec.go : 119 =====
+	CheckQuestion     string   `json:"check_question,omitempty"`
+	ExpectedResponse  string   `json:"expected_response,omitempty"`
+}
+type Exercise struct {
+	ID               string          `json:"id"`
+	Context          string          `json:"educational_context"`
+	Skill            string          `json:"skill"`
+
+===== tmp\Новая папка\Новая папка (2)\internal\domain\models.go : 62 =====
+	LatencyMS int64 `json:"latency_ms,omitempty"`
+}
+
+type Evaluation struct {
+	Correct bool `json:"correct"`
+	Result string `json:"result"`
+	KnowledgeGap string `json:"knowledge_gap,omitempty"`
+
+===== tmp\Новая папка\Новая папка (2)\learning\runtime\assessment.go : 15 =====
+	MasteryMastered    MasteryLevel = "mastered"
+)
+
+type OperationAssessment struct {
+	Operation      string       `json:"operation"`
+	Level          MasteryLevel `json:"level"`
+	Attempts       int          `json:"attempts"`
+
+===== tmp\Новая папка\Новая папка (2)\learning\runtime\assessment.go : 27 =====
+}
+
+type AssessmentSnapshot struct {
+	Operations    []OperationAssessment `json:"operations"`
+	TotalAttempts int                   `json:"totalAttempts"`
+	TotalCorrect  int                   `json:"totalCorrect"`
+}
+
+===== tmp\Новая папка\Новая папка (2)\learning\runtime\assessment.go : 32 =====
+	TotalCorrect  int                   `json:"totalCorrect"`
+}
+
+// BuildAssessment derives a conservative view of demonstrated operations from
+// the runtime event log. It never promotes a learner to "mastered": the current
+// runtime does not yet capture transfer and independent-performance evidence.
+func BuildAssessment(events []Event) AssessmentSnapshot {
+
+===== tmp\Новая папка\Новая папка (2)\learning\runtime\assessment.go : 35 =====
+// BuildAssessment derives a conservative view of demonstrated operations from
+// the runtime event log. It never promotes a learner to "mastered": the current
+// runtime does not yet capture transfer and independent-performance evidence.
+func BuildAssessment(events []Event) AssessmentSnapshot {
+	type aggregate struct {
+		attempts  int
+		correct   int
+
+===== tmp\Новая папка\Новая папка (2)\learning\runtime\assessment.go : 42 =====
+		exercises map[string]struct{}
+	}
+	byOperation := make(map[string]*aggregate)
+	snapshot := AssessmentSnapshot{Operations: []OperationAssessment{}}
+
+	for _, event := range events {
+		if event.Type != "answer_submitted" || event.Payload == nil {
+
+===== tmp\Новая папка\Новая папка (2)\learning\runtime\assessment.go : 45 =====
+	snapshot := AssessmentSnapshot{Operations: []OperationAssessment{}}
+
+	for _, event := range events {
+		if event.Type != "answer_submitted" || event.Payload == nil {
+			continue
+		}
+		operation, _ := event.Payload["operation"].(string)
+
+===== tmp\Новая папка\Новая папка (2)\learning\runtime\assessment.go : 89 =====
+			level = MasteryProficient
+			recommendation = "check_transfer"
+		}
+		snapshot.Operations = append(snapshot.Operations, OperationAssessment{
+			Operation:      operation,
+			Level:          level,
+			Attempts:       a.attempts,
+
+===== tmp\Новая папка\Новая папка (2)\learning\runtime\assessment_test.go : 5 =====
+
+import "testing"
+
+func TestBuildAssessmentRequiresEvidenceAcrossExercises(t *testing.T) {
+	events := []Event{
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-a", "correct": true}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-a", "correct": true}},
+
+===== tmp\Новая папка\Новая папка (2)\learning\runtime\assessment_test.go : 7 =====
+
+func TestBuildAssessmentRequiresEvidenceAcrossExercises(t *testing.T) {
+	events := []Event{
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-a", "correct": true}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-a", "correct": true}},
+	}
+	got := BuildAssessment(events)
+
+===== tmp\Новая папка\Новая папка (2)\learning\runtime\assessment_test.go : 8 =====
+func TestBuildAssessmentRequiresEvidenceAcrossExercises(t *testing.T) {
+	events := []Event{
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-a", "correct": true}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-a", "correct": true}},
+	}
+	got := BuildAssessment(events)
+	if len(got.Operations) != 1 {
+
+===== tmp\Новая папка\Новая папка (2)\learning\runtime\assessment_test.go : 10 =====
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-a", "correct": true}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-a", "correct": true}},
+	}
+	got := BuildAssessment(events)
+	if len(got.Operations) != 1 {
+		t.Fatalf("want one operation, got %d", len(got.Operations))
+	}
+
+===== tmp\Новая папка\Новая папка (2)\learning\runtime\assessment_test.go : 19 =====
+	}
+
+	events = append(events,
+		Event{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-b", "correct": true}},
+	)
+	got = BuildAssessment(events)
+	if got.Operations[0].Level != MasteryProficient {
+
+===== tmp\Новая папка\Новая папка (2)\learning\runtime\assessment_test.go : 21 =====
+	events = append(events,
+		Event{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-b", "correct": true}},
+	)
+	got = BuildAssessment(events)
+	if got.Operations[0].Level != MasteryProficient {
+		t.Fatalf("expected proficiency after repeated success across two exercises, got %s", got.Operations[0].Level)
+	}
+
+===== tmp\Новая папка\Новая папка (2)\learning\runtime\assessment_test.go : 30 =====
+	}
+}
+
+func TestBuildAssessmentIgnoresUnrelatedEventsAndMalformedPayloads(t *testing.T) {
+	got := BuildAssessment([]Event{
+		{Type: "screen_opened", UnitID: "u1"},
+		{Type: "answer_submitted", Payload: map[string]any{"correct": true}},
+
+===== tmp\Новая папка\Новая папка (2)\learning\runtime\assessment_test.go : 31 =====
+}
+
+func TestBuildAssessmentIgnoresUnrelatedEventsAndMalformedPayloads(t *testing.T) {
+	got := BuildAssessment([]Event{
+		{Type: "screen_opened", UnitID: "u1"},
+		{Type: "answer_submitted", Payload: map[string]any{"correct": true}},
+	})
+
+===== tmp\Новая папка\Новая папка (2)\learning\runtime\assessment_test.go : 33 =====
+func TestBuildAssessmentIgnoresUnrelatedEventsAndMalformedPayloads(t *testing.T) {
+	got := BuildAssessment([]Event{
+		{Type: "screen_opened", UnitID: "u1"},
+		{Type: "answer_submitted", Payload: map[string]any{"correct": true}},
+	})
+	if got.TotalAttempts != 0 || len(got.Operations) != 0 {
+		t.Fatalf("unexpected assessment from non-evidence events: %+v", got)
+
+===== tmp\Новая папка\Новая папка (2)\learning\runtime\assessment_test.go : 40 =====
+	}
+}
+
+func TestBuildAssessmentDoesNotPromoteRepeatedIncorrectAnswers(t *testing.T) {
+	events := []Event{
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-a", "correct": false}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-b", "correct": false}},
+
+===== tmp\Новая папка\Новая папка (2)\learning\runtime\assessment_test.go : 42 =====
+
+func TestBuildAssessmentDoesNotPromoteRepeatedIncorrectAnswers(t *testing.T) {
+	events := []Event{
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-a", "correct": false}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-b", "correct": false}},
+	}
+	got := BuildAssessment(events)
+
+===== tmp\Новая папка\Новая папка (2)\learning\runtime\assessment_test.go : 43 =====
+func TestBuildAssessmentDoesNotPromoteRepeatedIncorrectAnswers(t *testing.T) {
+	events := []Event{
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-a", "correct": false}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-b", "correct": false}},
+	}
+	got := BuildAssessment(events)
+	if len(got.Operations) != 1 {
+
+===== tmp\Новая папка\Новая папка (2)\learning\runtime\assessment_test.go : 45 =====
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-a", "correct": false}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-b", "correct": false}},
+	}
+	got := BuildAssessment(events)
+	if len(got.Operations) != 1 {
+		t.Fatalf("want one operation, got %d", len(got.Operations))
+	}
+
+===== tmp\Новая папка\Новая папка (2)\learning\runtime\assessment_test.go : 57 =====
+	}
+}
+
+func TestBuildAssessmentSingleSuccessRemainsIntroduced(t *testing.T) {
+	events := []Event{
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-a", "correct": false}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-b", "correct": true}},
+
+===== tmp\Новая папка\Новая папка (2)\learning\runtime\assessment_test.go : 59 =====
+
+func TestBuildAssessmentSingleSuccessRemainsIntroduced(t *testing.T) {
+	events := []Event{
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-a", "correct": false}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-b", "correct": true}},
+	}
+	got := BuildAssessment(events)
+
+===== tmp\Новая папка\Новая папка (2)\learning\runtime\assessment_test.go : 60 =====
+func TestBuildAssessmentSingleSuccessRemainsIntroduced(t *testing.T) {
+	events := []Event{
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-a", "correct": false}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-b", "correct": true}},
+	}
+	got := BuildAssessment(events)
+	if got.Operations[0].Level != MasteryIntroduced {
+
+===== tmp\Новая папка\Новая папка (2)\learning\runtime\assessment_test.go : 62 =====
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-a", "correct": false}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-b", "correct": true}},
+	}
+	got := BuildAssessment(events)
+	if got.Operations[0].Level != MasteryIntroduced {
+		t.Fatalf("one successful response is insufficient for developing, got %s", got.Operations[0].Level)
+	}
+
+===== tmp\Новая папка\Новая папка (2)\learning\runtime\assessment_test.go : 68 =====
+	}
+}
+
+func TestBuildAssessmentKeepsLowAccuracyAtIntroduced(t *testing.T) {
+	events := []Event{
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-a", "correct": true}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-a", "correct": false}},
+
+===== tmp\Новая папка\Новая папка (2)\learning\runtime\assessment_test.go : 70 =====
+
+func TestBuildAssessmentKeepsLowAccuracyAtIntroduced(t *testing.T) {
+	events := []Event{
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-a", "correct": true}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-a", "correct": false}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-a", "correct": false}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-b", "correct": true}},
+
+===== tmp\Новая папка\Новая папка (2)\learning\runtime\assessment_test.go : 71 =====
+func TestBuildAssessmentKeepsLowAccuracyAtIntroduced(t *testing.T) {
+	events := []Event{
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-a", "correct": true}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-a", "correct": false}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-a", "correct": false}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-b", "correct": true}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-b", "correct": false}},
+
+===== tmp\Новая папка\Новая папка (2)\learning\runtime\assessment_test.go : 72 =====
+	events := []Event{
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-a", "correct": true}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-a", "correct": false}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-a", "correct": false}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-b", "correct": true}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-b", "correct": false}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-b", "correct": false}},
+
+===== tmp\Новая папка\Новая папка (2)\learning\runtime\assessment_test.go : 73 =====
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-a", "correct": true}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-a", "correct": false}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-a", "correct": false}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-b", "correct": true}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-b", "correct": false}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-b", "correct": false}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-b", "correct": false}},
+
+===== tmp\Новая папка\Новая папка (2)\learning\runtime\assessment_test.go : 74 =====
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-a", "correct": false}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-a", "correct": false}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-b", "correct": true}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-b", "correct": false}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-b", "correct": false}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-b", "correct": false}},
+	}
+
+===== tmp\Новая папка\Новая папка (2)\learning\runtime\assessment_test.go : 75 =====
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-a", "correct": false}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-b", "correct": true}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-b", "correct": false}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-b", "correct": false}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-b", "correct": false}},
+	}
+	got := BuildAssessment(events)
+
+===== tmp\Новая папка\Новая папка (2)\learning\runtime\assessment_test.go : 76 =====
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-b", "correct": true}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-b", "correct": false}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-b", "correct": false}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-b", "correct": false}},
+	}
+	got := BuildAssessment(events)
+	if len(got.Operations) != 1 {
+
+===== tmp\Новая папка\Новая папка (2)\learning\runtime\assessment_test.go : 78 =====
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-b", "correct": false}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-b", "correct": false}},
+	}
+	got := BuildAssessment(events)
+	if len(got.Operations) != 1 {
+		t.Fatalf("want one operation, got %d", len(got.Operations))
+	}
+
+===== tmp\Новая папка\Новая папка (2)\learning\runtime\assessment_test.go : 91 =====
+	}
+}
+
+func TestBuildAssessmentNeedsTwoCorrectResponsesForDeveloping(t *testing.T) {
+	events := []Event{
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-a", "correct": false}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-b", "correct": true}},
+
+===== tmp\Новая папка\Новая папка (2)\learning\runtime\assessment_test.go : 93 =====
+
+func TestBuildAssessmentNeedsTwoCorrectResponsesForDeveloping(t *testing.T) {
+	events := []Event{
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-a", "correct": false}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-b", "correct": true}},
+	}
+	got := BuildAssessment(events)
+
+===== tmp\Новая папка\Новая папка (2)\learning\runtime\assessment_test.go : 94 =====
+func TestBuildAssessmentNeedsTwoCorrectResponsesForDeveloping(t *testing.T) {
+	events := []Event{
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-a", "correct": false}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-b", "correct": true}},
+	}
+	got := BuildAssessment(events)
+	if got.Operations[0].Level != MasteryIntroduced {
+
+===== tmp\Новая папка\Новая папка (2)\learning\runtime\assessment_test.go : 96 =====
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-a", "correct": false}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify_features", "exerciseId": "ex-b", "correct": true}},
+	}
+	got := BuildAssessment(events)
+	if got.Operations[0].Level != MasteryIntroduced {
+		t.Fatalf("a single correct response is insufficient for developing, got %s", got.Operations[0].Level)
+	}
+
+===== tmp\Новая папка\Новая папка (2)\learning\runtime\development.go : 40 =====
+		switch event.Type {
+		case "hint_used":
+			result.HintsUsed++
+		case "mentoring_generated":
+			result.MentoringActions++
+		case "retry_used":
+			result.Retries++
+
+===== tmp\Новая папка\Новая папка (2)\learning\runtime\development.go : 44 =====
+			result.MentoringActions++
+		case "retry_used":
+			result.Retries++
+		case "answer_submitted":
+			if event.Payload == nil {
+				continue
+			}
+
+===== tmp\Новая папка\Новая папка (2)\learning\runtime\development_test.go : 7 =====
+
+func TestBuildDevelopmentCountsRecoveryAndBreadth(t *testing.T) {
+	events := []Event{
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify", "correct": false, "exerciseId": "ex-1"}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify", "correct": true, "exerciseId": "ex-1"}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "classify", "correct": true, "exerciseId": "ex-2"}},
+		{Type: "screen_opened"},
+
+===== tmp\Новая папка\Новая папка (2)\learning\runtime\development_test.go : 8 =====
+func TestBuildDevelopmentCountsRecoveryAndBreadth(t *testing.T) {
+	events := []Event{
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify", "correct": false, "exerciseId": "ex-1"}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify", "correct": true, "exerciseId": "ex-1"}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "classify", "correct": true, "exerciseId": "ex-2"}},
+		{Type: "screen_opened"},
+	}
+
+===== tmp\Новая папка\Новая папка (2)\learning\runtime\development_test.go : 9 =====
+	events := []Event{
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify", "correct": false, "exerciseId": "ex-1"}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "identify", "correct": true, "exerciseId": "ex-1"}},
+		{Type: "answer_submitted", Payload: map[string]any{"operation": "classify", "correct": true, "exerciseId": "ex-2"}},
+		{Type: "screen_opened"},
+	}
+	got := BuildDevelopment(events)
+
+===== tmp\Новая папка\Новая папка (2)\learning\runtime\development_test.go : 27 =====
+	metrics.OnAnswer(false)
+	metrics.OnAnswer(false)
+	last := &Evaluation{Operation: "differentiate", Correct: false}
+	got := BuildMentoring(last, metrics, AssessmentSnapshot{Operations: []OperationAssessment{{Operation: "differentiate", Level: MasteryDeveloping, Recommendation: "continue_practice"}}})
+	if got == nil || got.Kind != "reframe" || got.Focus != "differentiate" {
+		t.Fatalf("unexpected mentoring response: %+v", got)
+	}
+
+===== tmp\Новая папка\Новая папка (2)\learning\runtime\development_test.go : 42 =====
+func TestBuildMentoringUsesAssessmentForChallengeDecision(t *testing.T) {
+	metrics := NewMetrics()
+	got := BuildMentoring(&Evaluation{Operation: "identify", Correct: true}, metrics, AssessmentSnapshot{
+		Operations: []OperationAssessment{{Operation: "identify", Level: MasteryProficient, Recommendation: "check_transfer"}},
+	})
+	if got == nil || got.Kind != "increase_challenge" || got.MasteryLevel != MasteryProficient || got.Recommendation != "check_transfer" {
+		t.Fatalf("mentoring did not use assessment: %+v", got)
+
+===== tmp\Новая папка\Новая папка (2)\learning\runtime\development_test.go : 52 =====
+func TestBuildDevelopmentIncludesHintsMentoringRetriesAndUnitRecovery(t *testing.T) {
+	events := []Event{
+		{Type: "hint_used", UnitID: "u1"},
+		{Type: "answer_submitted", UnitID: "u1", Payload: map[string]any{"operation": "identify", "correct": false, "exerciseId": "ex1"}},
+		{Type: "retry_used", UnitID: "u1"},
+		{Type: "mentoring_generated", UnitID: "u1", Payload: map[string]any{"kind": "targeted_hint"}},
+		{Type: "answer_submitted", UnitID: "u1", Payload: map[string]any{"operation": "identify", "correct": true, "exerciseId": "ex1"}},
+
+===== tmp\Новая папка\Новая папка (2)\learning\runtime\development_test.go : 54 =====
+		{Type: "hint_used", UnitID: "u1"},
+		{Type: "answer_submitted", UnitID: "u1", Payload: map[string]any{"operation": "identify", "correct": false, "exerciseId": "ex1"}},
+		{Type: "retry_used", UnitID: "u1"},
+		{Type: "mentoring_generated", UnitID: "u1", Payload: map[string]any{"kind": "targeted_hint"}},
+		{Type: "answer_submitted", UnitID: "u1", Payload: map[string]any{"operation": "identify", "correct": true, "exerciseId": "ex1"}},
+	}
+	got := BuildDevelopment(events)
+
+===== tmp\Новая папка\Новая папка (2)\learning\runtime\development_test.go : 55 =====
+		{Type: "answer_submitted", UnitID: "u1", Payload: map[string]any{"operation": "identify", "correct": false, "exerciseId": "ex1"}},
+		{Type: "retry_used", UnitID: "u1"},
+		{Type: "mentoring_generated", UnitID: "u1", Payload: map[string]any{"kind": "targeted_hint"}},
+		{Type: "answer_submitted", UnitID: "u1", Payload: map[string]any{"operation": "identify", "correct": true, "exerciseId": "ex1"}},
+	}
+	got := BuildDevelopment(events)
+	if got.HintsUsed != 1 || got.MentoringActions != 1 || got.Retries != 1 || got.RecoveryCount != 1 || got.RecoveredUnits != 1 {
+
+===== tmp\Новая папка\Новая папка (2)\learning\runtime\exercise.go : 11 =====
+
+// ─── Модель ──────────────────────────────────────────────
+
+type Exercise struct {
+	ID        string `json:"id"`
+	Version   string `json:"version"`
+	Type      string `json:"type"`
+
+===== tmp\Новая папка\Новая папка (2)\learning\runtime\exercise.go : 73 =====
+	EvaluationPartial EvaluationResult = "partial"
+)
+
+type Evaluation struct {
+	ExerciseID    string           `json:"exerciseId"`
+	ElementID     string           `json:"elementId"`
+	Operation     string           `json:"operation"`
+
+===== tmp\Новая папка\Новая папка (2)\learning\runtime\learning_runtime.go : 252 =====
+	if r.Metrics != nil {
+		r.Metrics.OnAttempt()
+		r.Metrics.OnAnswer(evaluation.Correct)
+		r.Metrics.LogEvent("answer_submitted", unit.ID, map[string]any{
+			"correct": evaluation.Correct, "exerciseId": evaluation.ExerciseID,
+			"operation": evaluation.Operation, "elementId": input.ElementID,
+			"answer": input.Answer, "optionId": input.OptionID, "result": evaluation.Result,
+
+===== tmp\Новая папка\Новая папка (2)\learning\runtime\learning_runtime.go : 259 =====
+			"partialCredit": evaluation.PartialCredit, "whyWrong": evaluation.WhyWrong,
+			"basis": evaluation.Basis, "successMessage": evaluation.SuccessMessage,
+		})
+		assessment := BuildAssessment(r.Metrics.Events())
+		if mentoring := BuildMentoring(&evaluation, r.Metrics, assessment); mentoring != nil {
+			r.Metrics.LogEvent("mentoring_generated", unit.ID, map[string]any{
+				"kind": mentoring.Kind, "focus": mentoring.Focus, "message": mentoring.Message,
+
+===== tmp\Новая папка\Новая папка (2)\learning\runtime\learning_runtime.go : 261 =====
+		})
+		assessment := BuildAssessment(r.Metrics.Events())
+		if mentoring := BuildMentoring(&evaluation, r.Metrics, assessment); mentoring != nil {
+			r.Metrics.LogEvent("mentoring_generated", unit.ID, map[string]any{
+				"kind": mentoring.Kind, "focus": mentoring.Focus, "message": mentoring.Message,
+				"masteryLevel": string(mentoring.MasteryLevel), "recommendation": mentoring.Recommendation,
+			})
+
+===== tmp\Новая папка\Новая папка (2)\learning\runtime\learning_runtime.go : 777 =====
+	if r.Metrics == nil {
+		return nil
+	}
+	return BuildMentoring(r.LastEvaluation, r.Metrics, BuildAssessment(r.Metrics.Events()))
+}
+
+// Development returns observable learning indicators derived from answer events.
+
+===== tmp\Новая папка\Новая папка (2)\learning\runtime\learning_runtime.go : 791 =====
+// Assessment returns a conservative summary of demonstrated operations.
+func (r *LearningRuntime) Assessment() AssessmentSnapshot {
+	if r == nil || r.Metrics == nil {
+		return AssessmentSnapshot{Operations: []OperationAssessment{}}
+	}
+	return BuildAssessment(r.Metrics.Events())
+}
+
+===== tmp\Новая папка\Новая папка (2)\learning\runtime\learning_runtime.go : 793 =====
+	if r == nil || r.Metrics == nil {
+		return AssessmentSnapshot{Operations: []OperationAssessment{}}
+	}
+	return BuildAssessment(r.Metrics.Events())
+}
+
+// ProgressSnapshot returns the current unit-level route and completion state.
+
+===== tmp\Новая папка\Новая папка (2)\learning\runtime\mentoring.go : 17 =====
+	if last == nil || metrics == nil {
+		return nil
+	}
+	var operationAssessment *OperationAssessment
+	for i := range assessment.Operations {
+		if assessment.Operations[i].Operation == last.Operation {
+			operationAssessment = &assessment.Operations[i]
+
+===== tmp\Новая папка\Новая папка (2)\learning\runtime\mentoring.go : 20 =====
+	var operationAssessment *OperationAssessment
+	for i := range assessment.Operations {
+		if assessment.Operations[i].Operation == last.Operation {
+			operationAssessment = &assessment.Operations[i]
+			break
+		}
+	}
+
+===== tmp\Новая папка\Новая папка (2)\learning\runtime\mentoring.go : 25 =====
+		}
+	}
+	response := &MentoringResponse{Focus: last.Operation, MasteryLevel: MasteryNotAssessed, Recommendation: "continue_practice"}
+	if operationAssessment != nil {
+		response.MasteryLevel = operationAssessment.Level
+		response.Recommendation = operationAssessment.Recommendation
+	}
+
+===== tmp\Новая папка\Новая папка (2)\learning\runtime\mentoring.go : 26 =====
+	}
+	response := &MentoringResponse{Focus: last.Operation, MasteryLevel: MasteryNotAssessed, Recommendation: "continue_practice"}
+	if operationAssessment != nil {
+		response.MasteryLevel = operationAssessment.Level
+		response.Recommendation = operationAssessment.Recommendation
+	}
+	if !last.Correct {
+
+===== tmp\Новая папка\Новая папка (2)\learning\runtime\mentoring.go : 27 =====
+	response := &MentoringResponse{Focus: last.Operation, MasteryLevel: MasteryNotAssessed, Recommendation: "continue_practice"}
+	if operationAssessment != nil {
+		response.MasteryLevel = operationAssessment.Level
+		response.Recommendation = operationAssessment.Recommendation
+	}
+	if !last.Correct {
+		if metrics.ConsecutiveWrong() >= 3 {
+
+===== tmp\Новая папка\Новая папка (2)\learning\runtime\report.go : 100 =====
+	for i, event := range events {
+		item := LearningReportEvent{Index: i + 1, At: event.TS, Type: event.Type, UnitID: event.UnitID, UnitTitle: unitTitles[event.UnitID], Payload: event.Payload}
+		report.Timeline = append(report.Timeline, item)
+		if event.Type == "mentoring_generated" {
+			report.Mentoring = append(report.Mentoring, item)
+		}
+		if event.UnitID != "" && (event.Type == "screen_opened" || event.Type == "answer_submitted") {
+
+===== tmp\Новая папка\Новая папка (2)\learning\runtime\report.go : 103 =====
+		if event.Type == "mentoring_generated" {
+			report.Mentoring = append(report.Mentoring, item)
+		}
+		if event.UnitID != "" && (event.Type == "screen_opened" || event.Type == "answer_submitted") {
+			visited[event.UnitID] = true
+		}
+		if event.Type == "answer_submitted" {
+
+===== tmp\Новая папка\Новая папка (2)\learning\runtime\report.go : 106 =====
+		if event.UnitID != "" && (event.Type == "screen_opened" || event.Type == "answer_submitted") {
+			visited[event.UnitID] = true
+		}
+		if event.Type == "answer_submitted" {
+			report.Summary.Answers++
+			if correct, ok := event.Payload["correct"].(bool); ok {
+				if correct {
+
+===== tmp\Новая папка\Новая папка (2)\learning\runtime\report.go : 178 =====
+		hasInitialDiagnostic = true
+	}
+	if !hasInitialDiagnostic {
+		report.Diagnostics = append(report.Diagnostics, ReportDiagnostic{Code: "initial_diagnostic_not_recorded", Severity: "info", Message: "В этой версии прохождения отдельное событие начальной диагностики не записано; оценка навыков строится по фактическим ответам."})
+	}
+	return report
+}
+
+===== tmp\Новая папка\Новая папка (2)\learning\runtime\report_test.go : 12 =====
+	metrics := NewMetrics()
+	metrics.LogEvent("screen_opened", "unit-1", nil)
+	metrics.LogEvent("unit_context", "unit-1", map[string]any{"unitType": "exercise", "title": "Первый шаг", "screenId": "screen-1"})
+	metrics.LogEvent("answer_submitted", "unit-1", map[string]any{"operation": "identify", "exerciseId": "ex-1", "correct": false, "answer": "wrong"})
+	metrics.LogEvent("hint_used", "unit-1", map[string]any{"elementId": "answer-1"})
+	metrics.LogEvent("retry_used", "unit-1", map[string]any{"exerciseId": "ex-1"})
+	metrics.LogEvent("mentoring_generated", "unit-1", map[string]any{"kind": "targeted_hint", "focus": "identify", "masteryLevel": "introduced", "recommendation": "repeat_with_new_examples"})
+
+===== tmp\Новая папка\Новая папка (2)\learning\runtime\report_test.go : 15 =====
+	metrics.LogEvent("answer_submitted", "unit-1", map[string]any{"operation": "identify", "exerciseId": "ex-1", "correct": false, "answer": "wrong"})
+	metrics.LogEvent("hint_used", "unit-1", map[string]any{"elementId": "answer-1"})
+	metrics.LogEvent("retry_used", "unit-1", map[string]any{"exerciseId": "ex-1"})
+	metrics.LogEvent("mentoring_generated", "unit-1", map[string]any{"kind": "targeted_hint", "focus": "identify", "masteryLevel": "introduced", "recommendation": "repeat_with_new_examples"})
+	metrics.LogEvent("route_decided", "unit-1", map[string]any{"fromUnitId": "unit-1", "toUnitId": "unit-2", "reason": "answer_incorrect"})
+
+	course := CourseDefinition{ID: "course-1", Version: "1", Title: "Тестовый курс", Entry: "unit-1", Units: []CourseUnit{
+

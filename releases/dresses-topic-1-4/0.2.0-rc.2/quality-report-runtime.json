@@ -1,0 +1,17 @@
+{
+  "course_id": "dresses-topic-1-4",
+  "version": "0.2.0-rc.2",
+  "status": "passed",
+  "errors": null,
+  "warnings": null,
+  "counts": {
+    "contexts": 1,
+    "exercises": 6,
+    "lessons": 4,
+    "materials": 4,
+    "media_assignments": 10,
+    "sections": 1,
+    "skills": 1,
+    "units": 10
+  }
+}

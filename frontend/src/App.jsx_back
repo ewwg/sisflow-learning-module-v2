@@ -1,0 +1,59 @@
+import { BrowserRouter, Routes, Route } from "react-router-dom";
+import CourseCatalog2 from "./catalog2/CourseCatalog";
+import LearningScreen2 from "./learning2/LearningScreen.jsx"; // <--- Импортируем экран урока
+import TestQuiz from "./exercices/text/TestQuiz.jsx";
+import StepOrdering from "./exercices/text/StepOrdering.jsx";
+import BugHunter from "./exercices/text/BugHunter.jsx";
+import FillintheBlank from "./exercices/text/FillintheBlank.jsx";
+import MultiSelect from "./exercices/text/MultiSelect.jsx";
+import Categorization from "./exercices/text/Categorization.jsx";
+import SingleChoice from "./exercices/text/SingleChoice.jsx";
+import VisualMatch from "./exercices/photo/VisualMatch.jsx";
+import MoodboardQuiz from "./exercices/photo/MoodboardQuiz.jsx";
+import HotspotQuiz from "./exercices/photo/HotspotQuiz.jsx";
+import SwipeReviewQuiz from "./exercices/photo/SwipeReviewQuiz.jsx";
+import TrendCompareQuiz from "./exercices/photo/TrendCompareQuiz.jsx";
+import CapsuleBuilderQuiz from "./exercices/photo/CapsuleBuilderQuiz.jsx";
+
+// Фото-упражнения
+import TimelineQuiz from "./exercices/photo/TimelineQuiz.jsx";
+import TextureZoomQuiz from "./exercices/photo/TextureZoomQuiz.jsx";
+import ColorPaletteQuiz from "./exercices/photo/ColorPaletteQuiz.jsx";
+import LayeringBuilderQuiz from "./exercices/photo/LayeringBuilderQuiz.jsx";
+
+function App() {
+    return (
+        <BrowserRouter>
+            <Routes>
+                {/* Главная страница с каталогом */}
+                <Route path="/" element={<CourseCatalog2 />} />
+
+                {/* Роут для прохождения уроков (с поддержкой ID урока, например: /learning/1) */}
+                <Route path="/learning/:id" element={<LearningScreen2 />} />
+
+                {/* Интерактивные упражнения и тесты */}
+                <Route path="/test-quiz" element={<TestQuiz />} />
+                <Route path="/step-ordering" element={<StepOrdering />} />
+                <Route path="/bug-hunter" element={<BugHunter />} />
+                <Route path="/fillintheblank" element={<FillintheBlank />} />
+                <Route path="/multiselect" element={<MultiSelect />} />
+                <Route path="/singlechoice" element={<SingleChoice />} />
+                <Route path="/categorization" element={<Categorization />} />
+
+                {/* Фото-квизы */}
+                <Route path="/visualmatch" element={<VisualMatch />} />
+                <Route path="/moodboardquiz" element={<MoodboardQuiz />} />
+                <Route path="/hotspotquiz" element={<HotspotQuiz />} />
+                <Route path="/swipereviewquiz" element={<SwipeReviewQuiz />} />
+                <Route path="/trendcomparequiz" element={<TrendCompareQuiz />} />
+                <Route path="/capsulebuilderquiz" element={<CapsuleBuilderQuiz />} />
+                <Route path="/timelinequiz" element={<TimelineQuiz />} />
+                <Route path="/texturezoomquiz" element={<TextureZoomQuiz />} />
+                <Route path="/colorpalettequiz" element={<ColorPaletteQuiz />} />
+                <Route path="/layeringbuilderquiz" element={<LayeringBuilderQuiz />} />
+            </Routes>
+        </BrowserRouter>
+    );
+}
+
+export default App;
