@@ -14,6 +14,7 @@ import PhotoTrueFalse from "./photo/PhotoTrueFalse";
 import PhotoMatch from "./photo/PhotoMatch";
 import PhotoDescribe from "./photo/DescribeOutfitQuiz";
 import PhotoFlashcards from "./photo/FlashcardsQuiz";
+import VisualFlashTrainer from "./photo/VisualFlashTrainer";
 
 
 
@@ -28,16 +29,39 @@ import TestQuiz from "./text/TestQuiz";
 
 import CinematicCaptionQuiz from './photo/CinematicCaptionQuiz';
 
+// ── SISFLOW пилотный модуль «Color Lock» (обёртка над ColorPaletteQuiz) ────
+import ColorLockModule from "./flow/ColorLockModule";
+
 
 
 export const CATEGORIES = [
-  { id: "all", label: "Все", count: 17 },
+  { id: "all", label: "Все", count: 18 },
   { id: "photo", label: "По фото", count: 10 },
   { id: "text", label: "Текстовые", count: 7 },
+  { id: "flow", label: "SisFlow", count: 1 },
 ];
 
 export const EXERCISES = [
   // ── photo ─────────────────────────────────────
+  {
+    slug: "visual-flash",
+    format: "visual_flash",
+    category: "photo",
+    title: "VisualFlashTrainer",
+    titleRu: "Визуальный Flash-тренажёр",
+    tag: "SisFlow",
+    level: 2,
+    description: "Короткие визуальные предъявления, распознавание символа, адаптивная скорость и статистика.",
+    component: VisualFlashTrainer,
+    standalone: true,
+    sample: {
+      id: "visual-flash-demo",
+      title: "Тренажёр визуального внимания",
+      instruction: "Запомни целевой символ. Затем распознай его среди коротких визуальных предъявлений.",
+      flash_ms: 150,
+      rounds: 8
+    }
+  },
   {
     slug: "hotspot",
     format: "hotspot",
@@ -352,6 +376,29 @@ export const EXERCISES = [
         answer: 1
       },
       photo: { slot: "p-silk-mirror" } // Убедись, что этот слот есть в твоем photoSlotContext, или замени на любой существующий (например, 'p-l1-dress')
+    }
+  },
+  {
+    // ── Пилотный модуль «Color Lock» (обёртка над ColorPaletteQuiz) ────────
+    // 5 уровней × 8 раундов = 40 раундов. Прогрессия и контент — внутри
+    // flow/colorLockContent.js и flow/colorLockProgression.js.
+    // standalone: true — Practice.jsx запустит его напрямую через sample.
+    slug: "color-lock-module",
+    format: "color_lock_module",
+    category: "flow",
+    title: "ColorLockModule",
+    titleRu: "Color Lock — цветовой импринтинг",
+    tag: "SisFlow",
+    level: 2,
+    description: "5 уровней, 40 раундов. Прогрессия, розовая валюта, useMetrics + QuizResult.",
+    component: ColorLockModule,
+    standalone: true,
+    sample: {
+      id: "color-lock-module",
+      title: "Color Lock",
+      instruction: "Цветовой импринтинг. Узнавай розовый, собирай палитры, формировай цветовое тело.",
+      // persistKey по умолчанию: "sisflow_color_lock_pilot"
+      // progression переопределяется через sample.progression (см. colorLockProgression.js)
     }
   }
 

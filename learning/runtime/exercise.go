@@ -10,12 +10,17 @@ import (
 // ─── Модель ──────────────────────────────────────────────
 
 type Exercise struct {
-	ID        string `json:"id"`
-	Version   string `json:"version"`
-	Type      string `json:"type"`
-	Operation string `json:"operation"`
-	Skill     string `json:"skill,omitempty"` // legacy metadata; canonical skill is resolved from the DB map
-	TopicID   string `json:"topic_id,omitempty"`
+	ID               string   `json:"id"`
+	Version          string   `json:"version"`
+	Type             string   `json:"type"`
+	Operation        string   `json:"operation"`
+	Skill            string   `json:"skill,omitempty"`       // CPS-local skill identifier
+	SkillCode        string   `json:"skill_code,omitempty"`  // canonical public.skills.code
+	ModuleCode       string   `json:"module_code,omitempty"` // canonical public.modules.code
+	TopicCode        string   `json:"topic_code,omitempty"`  // canonical public.module_topics.code
+	ContextID        string   `json:"context_id,omitempty"`
+	RequiredEvidence []string `json:"required_evidence,omitempty"`
+	TopicID          string   `json:"topic_id,omitempty"` // legacy database topic ID
 
 	// Для single_choice, image_choice, true_false, identify.
 	CorrectAnswer string `json:"correctAnswer,omitempty"`
@@ -53,8 +58,13 @@ func (e *Exercise) UnmarshalJSON(data []byte) error {
 	if err := json.Unmarshal(data, &raw); err != nil {
 		return err
 	}
-	if e.Skill == "" && raw.SkillCode != nil {
-		e.Skill = *raw.SkillCode
+	if raw.SkillCode != nil {
+		if e.SkillCode == "" {
+			e.SkillCode = *raw.SkillCode
+		}
+		if e.Skill == "" {
+			e.Skill = *raw.SkillCode
+		}
 	}
 	return nil
 }
@@ -93,17 +103,22 @@ const (
 )
 
 type Evaluation struct {
-	AttemptID     string           `json:"attemptId,omitempty"`
-	SubmittedAt   time.Time        `json:"submittedAt,omitempty"`
-	ExerciseID    string           `json:"exerciseId"`
-	ElementID     string           `json:"elementId"`
-	Operation     string           `json:"operation"`
-	Answer        any              `json:"answer"`
-	Correct       bool             `json:"correct"`
-	PartialCredit float64          `json:"partialCredit,omitempty"`
-	Result        EvaluationResult `json:"result"`
-	Skill         string           `json:"skill,omitempty"`
-	TopicID       string           `json:"topic_id,omitempty"`
+	AttemptID        string           `json:"attemptId,omitempty"`
+	SubmittedAt      time.Time        `json:"submittedAt,omitempty"`
+	ExerciseID       string           `json:"exerciseId"`
+	ElementID        string           `json:"elementId"`
+	Operation        string           `json:"operation"`
+	Answer           any              `json:"answer"`
+	Correct          bool             `json:"correct"`
+	PartialCredit    float64          `json:"partialCredit,omitempty"`
+	Result           EvaluationResult `json:"result"`
+	Skill            string           `json:"skill,omitempty"`
+	SkillCode        string           `json:"skill_code,omitempty"`
+	ModuleCode       string           `json:"module_code,omitempty"`
+	TopicCode        string           `json:"topic_code,omitempty"`
+	ContextID        string           `json:"context_id,omitempty"`
+	RequiredEvidence []string         `json:"required_evidence,omitempty"`
+	TopicID          string           `json:"topic_id,omitempty"`
 	// Дополнительная обратная связь.
 	HitHotspotID   string `json:"hitHotspotId,omitempty"`
 	WhyWrong       string `json:"whyWrong,omitempty"`
@@ -187,15 +202,20 @@ func Evaluate(ex Exercise, elementID string, answer any) (Evaluation, error) {
 	}
 
 	evaluation := Evaluation{
-		ExerciseID:    ex.ID,
-		Skill:         ex.Skill,
-		TopicID:       ex.TopicID,
-		ElementID:     elementID,
-		Operation:     ex.Operation,
-		Answer:        answer,
-		Correct:       correct,
-		PartialCredit: partial,
-		Result:        result,
+		ExerciseID:       ex.ID,
+		Skill:            ex.Skill,
+		SkillCode:        ex.SkillCode,
+		ModuleCode:       ex.ModuleCode,
+		TopicCode:        ex.TopicCode,
+		ContextID:        ex.ContextID,
+		RequiredEvidence: append([]string(nil), ex.RequiredEvidence...),
+		TopicID:          ex.TopicID,
+		ElementID:        elementID,
+		Operation:        ex.Operation,
+		Answer:           answer,
+		Correct:          correct,
+		PartialCredit:    partial,
+		Result:           result,
 	}
 
 	if ex.Type == "image_hotspot" {

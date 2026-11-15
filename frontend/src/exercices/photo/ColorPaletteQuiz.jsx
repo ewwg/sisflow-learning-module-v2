@@ -3,16 +3,27 @@ import { SlotPhoto } from "./photoSlotContext.jsx";
 
 export default function ColorPaletteQuiz({ exercise, onComplete }) {
   const { id, prompt, photo, options = [], answer = [], explanation, wrong_explanation } = exercise || {};
+  // behavior.show_labels: если false — подписи цветов НЕ рендерятся (чтобы не
+  // служить подсказкой). Для скринридеров кнопка получает нейтральный
+  // aria-label "Цвет N". По умолчанию true — обратная совместимость.
+  const showLabels = exercise?.behavior?.show_labels !== false;
   const [selected, setSelected] = useState([]);
   const [submitted, setSubmitted] = useState(false);
 
-  // Приводим options к единому виду, чтобы работало и со строками, и с объектами
+  // Приводим options к единому виду, чтобы работало и со строками, и с объектами.
+  // Внимание: при show_labels=false НЕ подставляем hex как label-фолбэк — иначе
+  // движок сам превратит пустой label в "#FFC0CB", что и есть подсказка.
   const normalizedOptions = options.map((opt, index) => {
     if (typeof opt === "string") {
-      return { id: index, hex: opt, label: opt };
+      return { id: index, hex: opt, label: showLabels ? opt : "" };
     }
-    return { id: opt.id !== undefined ? opt.id : index, hex: opt.hex, label: opt.label || opt.hex };
+    return {
+      id: opt.id !== undefined ? opt.id : index,
+      hex: opt.hex,
+      label: showLabels ? (opt.label || opt.hex) : "",
+    };
   });
+
 
   const toggle = (optId) => {
     if (submitted) return;
@@ -60,6 +71,7 @@ export default function ColorPaletteQuiz({ exercise, onComplete }) {
               type="button"
               disabled={submitted}
               onClick={() => toggle(opt.id)}
+              aria-label={showLabels ? undefined : `Цвет ${opt.id + 1}`}
               style={{
                 display: "flex", flexDirection: "column", alignItems: "center", gap: 8,
                 padding: 12, background: "var(--lf-card)", borderRadius: 12,
@@ -74,9 +86,11 @@ export default function ColorPaletteQuiz({ exercise, onComplete }) {
                 boxShadow: ring,
                 transition: "all 0.15s ease"
               }} />
-              <span style={{ fontSize: 13, fontWeight: 500, color: "var(--lf-ink)" }}>
-                {opt.label}
-              </span>
+              {showLabels && (
+                <span style={{ fontSize: 13, fontWeight: 500, color: "var(--lf-ink)" }}>
+                  {opt.label}
+                </span>
+              )}
             </button>
           );
         })}

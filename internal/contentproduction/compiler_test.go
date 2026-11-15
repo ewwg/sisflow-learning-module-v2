@@ -210,3 +210,36 @@ func TestCompileMapsLessonNodesToCoreTopicAndAddsRequiredNavigation(t *testing.T
 		t.Fatalf("back navigation missing: %#v", data["back"])
 	}
 }
+
+func TestCompilePreservesCanonicalSkillEvidenceContract(t *testing.T) {
+	s := fixture()
+	s.LearningMap.Sections[0].Skills[0].CanonicalCode = "garment_recognition"
+	s.Curriculum.Modules[0].CanonicalCode = "garment_basics"
+	s.Curriculum.Modules[0].Topics[0].CanonicalCode = "garment_identity"
+	s.ExerciseBank[0].Topic = "t1"
+	s.Assembly.Entry = "ex1"
+	s.Assembly.UnitGraph = []GraphUnit{{ID: "ex1", Type: "exercise"}}
+
+	b, err := s.Compile(map[string]json.RawMessage{"scr-exercise": json.RawMessage(`{}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := b.Exercises["ex1"]
+	if got.Skill != "identify" || got.SkillCode != "garment_recognition" || got.ModuleCode != "garment_basics" || got.TopicCode != "garment_identity" || got.ContextID != "ctx1" {
+		t.Fatalf("canonical skill binding was not compiled: %+v", got)
+	}
+	if len(got.RequiredEvidence) != 1 || got.RequiredEvidence[0] != "collar" {
+		t.Fatalf("required evidence was not compiled: %#v", got.RequiredEvidence)
+	}
+}
+
+func TestValidateRequiresExplicitTopicForAmbiguousCanonicalContext(t *testing.T) {
+	s := fixture()
+	s.LearningMap.Sections[0].Skills[0].CanonicalCode = "garment_recognition"
+	s.Curriculum.Modules[0].CanonicalCode = "garment_basics"
+	s.Curriculum.Modules[0].Topics[0].CanonicalCode = "garment_identity"
+	s.Curriculum.Modules[0].Topics = append(s.Curriculum.Modules[0].Topics, Topic{ID: "t2", CanonicalCode: "garment_features", Title: "Features", Context: "ctx1"})
+	if errs := s.Validate(); len(errs) == 0 {
+		t.Fatal("expected canonical exercise with ambiguous context to require topic")
+	}
+}

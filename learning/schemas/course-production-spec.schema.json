@@ -331,6 +331,7 @@
               "id": {
                 "$ref": "#/$defs/id"
               },
+              "canonical_code": { "type": "string", "minLength": 1 },
               "title": {
                 "type": "string"
               },
@@ -369,6 +370,7 @@
         "id": {
           "$ref": "#/$defs/id"
         },
+        "canonical_code": { "type": "string", "minLength": 1 },
         "title": {
           "type": "string"
         },
@@ -391,6 +393,7 @@
               "id": {
                 "$ref": "#/$defs/id"
               },
+              "canonical_code": { "type": "string", "minLength": 1 },
               "title": {
                 "type": "string"
               },
@@ -580,6 +583,7 @@
         "id": {
           "$ref": "#/$defs/id"
         },
+        "topic": { "$ref": "#/$defs/id" },
         "educational_context": {
           "$ref": "#/$defs/id"
         },

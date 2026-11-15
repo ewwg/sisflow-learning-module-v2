@@ -33,6 +33,10 @@ import Categorization from "../exercices/text/Categorization";
 import StepOrdering from "../exercices/text/StepOrdering";
 import TestQuiz from "../exercices/text/TestQuiz";
 import CinematicCaptionQuiz from "../exercices/photo/CinematicCaptionQuiz";
+import VisualFlashTrainer from "../exercices/photo/VisualFlashTrainer";
+
+// SisFlow пилотный модуль «Color Lock» (обёртка над ColorPaletteQuiz)
+import ColorLockModule from "../exercices/flow/ColorLockModule";
 
 const PhotoComponents = {
   // Новые F1-F6
@@ -43,6 +47,7 @@ const PhotoComponents = {
   photo_describe: DescribeOutfitQuiz,
   photo_flashcards: FlashcardsQuiz,
   cinematic_caption: CinematicCaptionQuiz, // <--- ДОБАВИТЬ СЮДА
+  visual_flash: VisualFlashTrainer,
 
   // Старые фото
   hotspot: HotspotQuiz,
@@ -65,6 +70,9 @@ const PhotoComponents = {
   categorization: Categorization,
   step_ordering: StepOrdering,
   test_quiz: TestQuiz,
+
+  // SisFlow-модули
+  color_lock_module: ColorLockModule,
 };
 
 export default function Practice() {
@@ -186,7 +194,20 @@ export default function Practice() {
 
       <div className="practice__grid">
         {list.map((ex) => (
-          <button key={ex.slug} type="button" className="practice__card" onClick={() => setSelectedExercise(ex)}>
+          <button key={ex.slug} type="button" className="practice__card" onClick={() => {
+            setSelectedExercise(ex);
+            if (ex.standalone && ex.sample) {
+              setActiveTopic({
+                id: `${ex.slug}-standalone`,
+                title: ex.titleRu,
+                description: ex.description,
+                slots: {},
+                exercises: [{ id: `${ex.slug}-sample`, format: ex.format, content: ex.sample }]
+              });
+            } else {
+              setActiveTopic(null);
+            }
+          }}>
 <div style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 8 }}>
   <span className="practice__card-pill">{ex.tag}</span>
   {/* Бейдж сложности */}

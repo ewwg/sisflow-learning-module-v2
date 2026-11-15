@@ -39,21 +39,26 @@ type RuntimeContent struct {
 	Data    map[string]any `json:"data"`
 }
 type RuntimeExercise struct {
-	ID              string            `json:"id"`
-	Version         string            `json:"version"`
-	Type            string            `json:"type"`
-	 Skill           string `json:"skill"`
-	Operation       string            `json:"operation"`
-	CorrectAnswer   string            `json:"correctAnswer,omitempty"`
-	CorrectAnswers  []string          `json:"correctAnswers,omitempty"`
-	AcceptedAnswers []string          `json:"acceptedAnswers,omitempty"`
-	CorrectMatches  map[string]string `json:"correctMatches,omitempty"`
-	CaseSensitive   bool              `json:"caseSensitive,omitempty"`
-	Mode            string            `json:"mode,omitempty"`
-	Basis           string            `json:"basis,omitempty"`
-	Highlight       *RuntimeHotspot   `json:"highlight,omitempty"`
-	Hotspots        []RuntimeHotspot  `json:"hotspots,omitempty"`
-	SuccessMessage  string            `json:"successMessage,omitempty"`
+	ID               string            `json:"id"`
+	SkillCode        string            `json:"skill_code,omitempty"`
+	ModuleCode       string            `json:"module_code,omitempty"`
+	TopicCode        string            `json:"topic_code,omitempty"`
+	ContextID        string            `json:"context_id,omitempty"`
+	RequiredEvidence []string          `json:"required_evidence,omitempty"`
+	Version          string            `json:"version"`
+	Type             string            `json:"type"`
+	Skill            string            `json:"skill"`
+	Operation        string            `json:"operation"`
+	CorrectAnswer    string            `json:"correctAnswer,omitempty"`
+	CorrectAnswers   []string          `json:"correctAnswers,omitempty"`
+	AcceptedAnswers  []string          `json:"acceptedAnswers,omitempty"`
+	CorrectMatches   map[string]string `json:"correctMatches,omitempty"`
+	CaseSensitive    bool              `json:"caseSensitive,omitempty"`
+	Mode             string            `json:"mode,omitempty"`
+	Basis            string            `json:"basis,omitempty"`
+	Highlight        *RuntimeHotspot   `json:"highlight,omitempty"`
+	Hotspots         []RuntimeHotspot  `json:"hotspots,omitempty"`
+	SuccessMessage   string            `json:"successMessage,omitempty"`
 }
 type RuntimeHotspot struct {
 	ID       string  `json:"id"`
@@ -103,6 +108,22 @@ func (s Spec) Compile(screens map[string]json.RawMessage) (RuntimeBundle, error)
 	exerciseByID := map[string]Exercise{}
 	for _, e := range s.ExerciseBank {
 		exerciseByID[e.ID] = e
+	}
+	skillCodeByID := map[string]string{}
+	for _, section := range s.LearningMap.Sections {
+		for _, skill := range section.Skills {
+			skillCodeByID[skill.ID] = skill.CanonicalCode
+		}
+	}
+	type topicBinding struct{ moduleCode, topicCode, contextID string }
+	topicByID := map[string]topicBinding{}
+	topicsByContext := map[string][]topicBinding{}
+	for _, module := range s.Curriculum.Modules {
+		for _, topic := range module.Topics {
+			binding := topicBinding{moduleCode: module.CanonicalCode, topicCode: topic.CanonicalCode, contextID: topic.Context}
+			topicByID[topic.ID] = binding
+			topicsByContext[topic.Context] = append(topicsByContext[topic.Context], binding)
+		}
 	}
 	mediaByTarget := map[string][]string{}
 	for _, m := range s.MediaAssignments {
@@ -193,15 +214,19 @@ func (s Spec) Compile(screens map[string]json.RawMessage) (RuntimeBundle, error)
 			if e.Quality.Difficulty != "" || e.Quality.VariantGroup != "" || e.Quality.DiagnosticTarget != "" || e.Quality.Hint != "" || e.Quality.Rationale != "" || len(e.Quality.DistractorRationales) > 0 {
 				data["exercise_quality"] = e.Quality
 			}
-	ex := RuntimeExercise{
-    ID:             e.ID,
-    Version:        s.Course.Version,
-    Type:           runtimeInteractionType(e.InteractionType),
-    Skill:          e.Skill,
-    Operation:      e.Operation,
-    SuccessMessage: e.Feedback.Correct,
-}
-			
+			binding := topicBinding{}
+			if e.Topic != "" {
+				binding = topicByID[e.Topic]
+			} else if candidates := topicsByContext[e.Context]; len(candidates) == 1 {
+				binding = candidates[0]
+			}
+			ex := RuntimeExercise{
+				ID: e.ID, Version: s.Course.Version, Type: runtimeInteractionType(e.InteractionType),
+				Skill: e.Skill, SkillCode: skillCodeByID[e.Skill], ModuleCode: binding.moduleCode,
+				TopicCode: binding.topicCode, ContextID: e.Context, RequiredEvidence: append([]string(nil), e.RequiredEvidence...),
+				Operation: e.Operation, SuccessMessage: e.Feedback.Correct,
+			}
+
 			if v, ok := e.InteractionData["mode"].(string); ok {
 				ex.Mode = v
 			}

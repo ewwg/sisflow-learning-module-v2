@@ -45,7 +45,7 @@ func main() {
 	}
 	db.SetMaxOpenConns(5)
 
-		materials = photorepo.New(db, cfg.ExtractedDir, "/media/")
+	materials := photorepo.New(db, *extracted, "/media/")
 
 	cb, err := learningruntime.LoadCourseBundle(*coursePath)
 	if err != nil {

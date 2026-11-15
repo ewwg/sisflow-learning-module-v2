@@ -49,6 +49,7 @@ type Section struct {
 }
 type Skill struct {
 	ID            string   `json:"id"`
+	CanonicalCode string   `json:"canonical_code,omitempty"`
 	Title         string   `json:"title"`
 	Goal          string   `json:"goal"`
 	Concepts      []string `json:"concepts"`
@@ -65,16 +66,18 @@ type Curriculum struct {
 	Modules []Module `json:"modules"`
 }
 type Module struct {
-	ID      string   `json:"id"`
-	Title   string   `json:"title"`
-	Purpose string   `json:"purpose"`
-	Skills  []string `json:"skills"`
-	Topics  []Topic  `json:"topics"`
+	ID            string   `json:"id"`
+	CanonicalCode string   `json:"canonical_code,omitempty"`
+	Title         string   `json:"title"`
+	Purpose       string   `json:"purpose"`
+	Skills        []string `json:"skills"`
+	Topics        []Topic  `json:"topics"`
 }
 type Topic struct {
-	ID      string `json:"id"`
-	Title   string `json:"title"`
-	Context string `json:"educational_context"`
+	ID            string `json:"id"`
+	CanonicalCode string `json:"canonical_code,omitempty"`
+	Title         string `json:"title"`
+	Context       string `json:"educational_context"`
 }
 type EducationalContext struct {
 	ID                string           `json:"id"`
@@ -118,6 +121,7 @@ type Material struct {
 }
 type Exercise struct {
 	ID               string          `json:"id"`
+	Topic            string          `json:"topic,omitempty"`
 	Context          string          `json:"educational_context"`
 	Skill            string          `json:"skill"`
 	Operation        string          `json:"operation"`
@@ -218,6 +222,13 @@ func (s Spec) Validate() []string {
 	skillOps := map[string]map[string]bool{}
 	skillConcepts, skillEvidence := map[string]map[string]bool{}, map[string]map[string]bool{}
 	skillSection := map[string]string{}
+	canonicalSkills := map[string]bool{}
+	canonicalModules := map[string]bool{}
+	canonicalTopics := map[string]bool{}
+	topicContext := map[string]string{}
+	topicModule := map[string]string{}
+	topicCanonical := map[string]string{}
+	topicCountByContext := map[string]int{}
 	contextSkill := map[string]string{}
 	contextOps := map[string]map[string]bool{}
 	contextEvidence := map[string]map[string]bool{}
@@ -241,6 +252,12 @@ func (s Spec) Validate() []string {
 			skillConcepts[k.ID] = set(k.Concepts...)
 			skillEvidence[k.ID] = set(k.Evidence...)
 			skillSection[k.ID] = x.ID
+			if k.CanonicalCode != "" {
+				if canonicalSkills[k.CanonicalCode] {
+					e = append(e, q+": duplicate canonical_code "+k.CanonicalCode)
+				}
+				canonicalSkills[k.CanonicalCode] = true
+			}
 			if len(k.Operations) == 0 || len(k.Evidence) == 0 {
 				e = append(e, q+": operations and evidence required")
 			}
@@ -307,10 +324,26 @@ func (s Spec) Validate() []string {
 				skillModules[k]++
 			}
 		}
+		if m.CanonicalCode != "" {
+			if canonicalModules[m.CanonicalCode] {
+				e = append(e, p+": duplicate canonical_code "+m.CanonicalCode)
+			}
+			canonicalModules[m.CanonicalCode] = true
+		}
 		for j, t := range m.Topics {
 			q := fmt.Sprintf("%s.topics[%d]", p, j)
 			if !nonblank(t.ID) || !nonblank(t.Title) {
 				e = append(e, q+": id and title required")
+			}
+			topicContext[t.ID] = t.Context
+			topicCountByContext[t.Context]++
+			topicModule[t.ID] = m.ID
+			topicCanonical[t.ID] = t.CanonicalCode
+			if t.CanonicalCode != "" {
+				if canonicalTopics[t.CanonicalCode] {
+					e = append(e, q+": duplicate canonical_code "+t.CanonicalCode)
+				}
+				canonicalTopics[t.CanonicalCode] = true
 			}
 			ref(contexts[t.Context], q+".educational_context", t.Context, &e)
 			if contexts[t.Context] {
@@ -376,6 +409,63 @@ func (s Spec) Validate() []string {
 		addID(exercises, x.ID, p, &e)
 		ref(contexts[x.Context], p+".educational_context", x.Context, &e)
 		ref(skills[x.Skill], p+".skill", x.Skill, &e)
+		if x.Topic != "" {
+			ref(topicContext[x.Topic] != "", p+".topic", x.Topic, &e)
+			if topicContext[x.Topic] != "" && topicContext[x.Topic] != x.Context {
+				e = append(e, p+": topic educational context does not match exercise context")
+			}
+		}
+		var selectedTopic string
+		if x.Topic != "" {
+			selectedTopic = x.Topic
+		} else if topicCountByContext[x.Context] == 1 {
+			for topicID, contextID := range topicContext {
+				if contextID == x.Context {
+					selectedTopic = topicID
+					break
+				}
+			}
+		}
+		var module *Module
+		if selectedTopic != "" {
+			moduleID := topicModule[selectedTopic]
+			for mi := range s.Curriculum.Modules {
+				if s.Curriculum.Modules[mi].ID == moduleID {
+					module = &s.Curriculum.Modules[mi]
+					break
+				}
+			}
+		}
+		var skill *Skill
+		for si := range s.LearningMap.Sections {
+			for ki := range s.LearningMap.Sections[si].Skills {
+				if s.LearningMap.Sections[si].Skills[ki].ID == x.Skill {
+					skill = &s.LearningMap.Sections[si].Skills[ki]
+				}
+			}
+		}
+		canonicalConfigured := skill != nil && skill.CanonicalCode != ""
+		if module != nil && module.CanonicalCode != "" {
+			canonicalConfigured = true
+		}
+		if selectedTopic != "" && topicCanonical[selectedTopic] != "" {
+			canonicalConfigured = true
+		}
+		if selectedTopic == "" {
+			for _, candidateModule := range s.Curriculum.Modules {
+				for _, candidateTopic := range candidateModule.Topics {
+					if candidateTopic.Context == x.Context && (candidateModule.CanonicalCode != "" || candidateTopic.CanonicalCode != "") {
+						canonicalConfigured = true
+					}
+				}
+			}
+		}
+		if x.Topic == "" && topicCountByContext[x.Context] > 1 && canonicalConfigured {
+			e = append(e, p+": topic is required when a canonical skill is used by multiple curriculum topics")
+		}
+		if canonicalConfigured && (module == nil || skill == nil || module.CanonicalCode == "" || topicCanonical[selectedTopic] == "" || skill.CanonicalCode == "") {
+			e = append(e, p+": canonical module, topic and skill codes must be configured together and the exercise topic must resolve")
+		}
 		if contexts[x.Context] && contextSkill[x.Context] != x.Skill {
 			e = append(e, p+": exercise skill does not match educational context skill")
 		}
@@ -628,25 +718,24 @@ func materialContext(lessons []Lesson, materialID string) string {
 	return ""
 }
 
-
 func SkillIDsForSection(learningMap LearningMap, sectionID string) []string {
-    for _, section := range learningMap.Sections {
-        if section.ID != sectionID {
-            continue
-        }
+	for _, section := range learningMap.Sections {
+		if section.ID != sectionID {
+			continue
+		}
 
-        ids := make([]string, 0, len(section.Skills))
+		ids := make([]string, 0, len(section.Skills))
 
-        for _, skill := range section.Skills {
-            if skill.ID == "" {
-                continue
-            }
+		for _, skill := range section.Skills {
+			if skill.ID == "" {
+				continue
+			}
 
-            ids = append(ids, skill.ID)
-        }
+			ids = append(ids, skill.ID)
+		}
 
-        return ids
-    }
+		return ids
+	}
 
-    return nil
+	return nil
 }

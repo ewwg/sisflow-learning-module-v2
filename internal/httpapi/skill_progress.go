@@ -25,6 +25,7 @@ type canonicalSkill struct {
 	Code         string               `json:"skill_code"`
 	Name         string               `json:"name"`
 	Description  string               `json:"description,omitempty"`
+	Evidence     []string             `json:"required_evidence,omitempty"`
 	Level        string               `json:"level"`
 	Status       string               `json:"status"`
 	Attempts     int                  `json:"attempts"`
@@ -44,12 +45,13 @@ type canonicalTopic struct {
 }
 
 type skillEvidence struct {
-	attempts   int
-	correct    int
-	exercises  map[string]bool
-	days       map[string]bool
-	last       time.Time
-	operations map[string]*operationEvidence
+	attempts         int
+	correct          int
+	exercises        map[string]bool
+	days             map[string]bool
+	last             time.Time
+	operations       map[string]*operationEvidence
+	requiredEvidence map[string]bool
 }
 type operationEvidence struct {
 	attempts  int
@@ -132,7 +134,7 @@ func loadCanonicalSkillMap(db *sql.DB, userID string) ([]canonicalTopic, error) 
 		key := skillID
 		a := evidence[key]
 		if a == nil {
-			a = &skillEvidence{exercises: map[string]bool{}, days: map[string]bool{}, operations: map[string]*operationEvidence{}}
+			a = &skillEvidence{exercises: map[string]bool{}, days: map[string]bool{}, operations: map[string]*operationEvidence{}, requiredEvidence: map[string]bool{}}
 			evidence[key] = a
 		}
 		a.attempts += attempts
@@ -141,8 +143,9 @@ func loadCanonicalSkillMap(db *sql.DB, userID string) ([]canonicalTopic, error) 
 			a.last = assessedAt
 		}
 		var ev struct {
-			ExerciseIDs []string `json:"exercise_ids"`
-			ActiveDates []string `json:"active_dates"`
+			ExerciseIDs      []string `json:"exercise_ids"`
+			ActiveDates      []string `json:"active_dates"`
+			RequiredEvidence []string `json:"required_evidence"`
 		}
 		_ = json.Unmarshal(evidenceRaw, &ev)
 		for _, id := range ev.ExerciseIDs {
@@ -153,6 +156,11 @@ func loadCanonicalSkillMap(db *sql.DB, userID string) ([]canonicalTopic, error) 
 		for _, day := range ev.ActiveDates {
 			if day != "" {
 				a.days[day] = true
+			}
+		}
+		for _, criterion := range ev.RequiredEvidence {
+			if criterion != "" {
+				a.requiredEvidence[criterion] = true
 			}
 		}
 		var ops []struct {
@@ -206,6 +214,11 @@ func loadCanonicalSkillMap(db *sql.DB, userID string) ([]canonicalTopic, error) 
 			key := skillID
 			a := evidence[key]
 			if a != nil {
+				s.Evidence = make([]string, 0, len(a.requiredEvidence))
+				for criterion := range a.requiredEvidence {
+					s.Evidence = append(s.Evidence, criterion)
+				}
+				sort.Strings(s.Evidence)
 				s.Attempts = a.attempts
 				s.Correct = a.correct
 				s.Accuracy = percentage(a.correct, a.attempts)

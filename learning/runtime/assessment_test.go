@@ -1,8 +1,8 @@
 package runtime
 
 import (
-    "encoding/json"
-    "testing"
+	"encoding/json"
+	"testing"
 )
 
 func TestBuildAssessmentRequiresEvidenceAcrossExercises(t *testing.T) {
@@ -102,108 +102,137 @@ func TestBuildAssessmentNeedsTwoCorrectResponsesForDeveloping(t *testing.T) {
 	}
 }
 func TestBuildAssessmentSeparatesSameOperationAcrossSkills(
-    t *testing.T,
+	t *testing.T,
 ) {
-    events := []Event{
-        {
-            Type: "answer_submitted",
-            Payload: map[string]any{
-                "skill":     "silhouette",
-                "operation": "recognize",
-                "exerciseId": "ex-a",
-                "correct":   true,
-            },
-        },
-        {
-            Type: "answer_submitted",
-            Payload: map[string]any{
-                "skill":     "length",
-                "operation": "recognize",
-                "exerciseId": "ex-b",
-                "correct":   true,
-            },
-        },
-    }
+	events := []Event{
+		{
+			Type: "answer_submitted",
+			Payload: map[string]any{
+				"skill":      "silhouette",
+				"operation":  "recognize",
+				"exerciseId": "ex-a",
+				"correct":    true,
+			},
+		},
+		{
+			Type: "answer_submitted",
+			Payload: map[string]any{
+				"skill":      "length",
+				"operation":  "recognize",
+				"exerciseId": "ex-b",
+				"correct":    true,
+			},
+		},
+	}
 
-    got := BuildAssessment(events)
+	got := BuildAssessment(events)
 
-    if len(got.Operations) != 2 {
-        t.Fatalf(
-            "same operation in two skills must remain separate: %+v",
-            got.Operations,
-        )
-    }
+	if len(got.Operations) != 2 {
+		t.Fatalf(
+			"same operation in two skills must remain separate: %+v",
+			got.Operations,
+		)
+	}
 
-    if len(got.Skills) != 2 ||
-        got.Skills[0].Skill != "length" ||
-        got.Skills[1].Skill != "silhouette" {
+	if len(got.Skills) != 2 ||
+		got.Skills[0].Skill != "length" ||
+		got.Skills[1].Skill != "silhouette" {
 
-        t.Fatalf(
-            "expected separate, sorted skill results: %+v",
-            got.Skills,
-        )
-    }
+		t.Fatalf(
+			"expected separate, sorted skill results: %+v",
+			got.Skills,
+		)
+	}
 
-    for _, result := range got.Operations {
-        if result.Operation != "recognize" ||
-            result.Attempts != 1 ||
-            result.Correct != 1 {
+	for _, result := range got.Operations {
+		if result.Operation != "recognize" ||
+			result.Attempts != 1 ||
+			result.Correct != 1 {
 
-            t.Fatalf(
-                "unexpected per-skill operation result: %+v",
-                result,
-            )
-        }
-    }
+			t.Fatalf(
+				"unexpected per-skill operation result: %+v",
+				result,
+			)
+		}
+	}
 }
 
 func TestBuildAssessmentForSkillsIncludesNotAssessed(t *testing.T) {
-    events := []Event{
-        {
-            Type: "answer_submitted",
-            Payload: map[string]any{
-                "skill":      "silhouette",
-                "operation":  "recognize",
-                "exerciseId": "ex-001",
-                "correct":    true,
-            },
-        },
-    }
+	events := []Event{
+		{
+			Type: "answer_submitted",
+			Payload: map[string]any{
+				"skill":      "silhouette",
+				"operation":  "recognize",
+				"exerciseId": "ex-001",
+				"correct":    true,
+			},
+		},
+	}
 
-    skills := []string{
-        "silhouette",
-        "length",
-        "neckline",
-    }
+	skills := []string{
+		"silhouette",
+		"length",
+		"neckline",
+	}
 
-    got := BuildAssessmentForSkills(events, skills)
+	got := BuildAssessmentForSkills(events, skills)
 
-    if len(got.Skills) != 3 {
-        t.Fatalf("expected 3 skills, got %d", len(got.Skills))
-    }
+	if len(got.Skills) != 3 {
+		t.Fatalf("expected 3 skills, got %d", len(got.Skills))
+	}
 
-    if got.Skills[0].Skill != "length" ||
-        got.Skills[0].Status != "not_assessed" {
-        t.Fatalf("length should be not_assessed: %+v", got.Skills[0])
-    }
+	if got.Skills[0].Skill != "length" ||
+		got.Skills[0].Status != "not_assessed" {
+		t.Fatalf("length should be not_assessed: %+v", got.Skills[0])
+	}
 
-    if got.Skills[1].Skill != "neckline" ||
-        got.Skills[1].Status != "not_assessed" {
-        t.Fatalf("neckline should be not_assessed: %+v", got.Skills[1])
-    }
+	if got.Skills[1].Skill != "neckline" ||
+		got.Skills[1].Status != "not_assessed" {
+		t.Fatalf("neckline should be not_assessed: %+v", got.Skills[1])
+	}
 
-    if got.Skills[2].Skill != "silhouette" ||
-        got.Skills[2].Status != "assessed" {
-        t.Fatalf("silhouette should be assessed: %+v", got.Skills[2])
-    }
+	if got.Skills[2].Skill != "silhouette" ||
+		got.Skills[2].Status != "assessed" {
+		t.Fatalf("silhouette should be assessed: %+v", got.Skills[2])
+	}
 }
 
 func TestExerciseUnmarshalAcceptsSkillCode(t *testing.T) {
-    var exercise Exercise
-    if err := json.Unmarshal([]byte(`{"id":"ex-1","skill_code":"silhouette"}`), &exercise); err != nil {
-        t.Fatalf("unmarshal exercise: %v", err)
-    }
-    if exercise.Skill != "silhouette" {
-        t.Fatalf("expected skill_code to populate Skill, got %q", exercise.Skill)
-    }
+	var exercise Exercise
+	if err := json.Unmarshal([]byte(`{"id":"ex-1","skill_code":"silhouette"}`), &exercise); err != nil {
+		t.Fatalf("unmarshal exercise: %v", err)
+	}
+	if exercise.Skill != "silhouette" {
+		t.Fatalf("expected skill_code to populate Skill, got %q", exercise.Skill)
+	}
+}
+
+func TestEvaluatePreservesCanonicalSkillEvidenceContract(t *testing.T) {
+	ex := Exercise{
+		ID: "ex-canonical", Type: "single_choice", Operation: "recognize",
+		Skill: "skill-local", SkillCode: "garment_recognition", ModuleCode: "garment_basics",
+		TopicCode: "garment_identity", ContextID: "ctx-garment", RequiredEvidence: []string{"collar", "placket"},
+		CorrectAnswer: "a",
+	}
+	got, err := Evaluate(ex, "unit-1", "a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.SkillCode != ex.SkillCode || got.ModuleCode != ex.ModuleCode || got.TopicCode != ex.TopicCode || got.ContextID != ex.ContextID {
+		t.Fatalf("canonical binding metadata lost in evaluation: %+v", got)
+	}
+	if len(got.RequiredEvidence) != 2 || got.RequiredEvidence[0] != "collar" || got.RequiredEvidence[1] != "placket" {
+		t.Fatalf("required evidence lost in evaluation: %#v", got.RequiredEvidence)
+	}
+}
+
+func TestExerciseUnmarshalPreservesLocalAndCanonicalSkillCodes(t *testing.T) {
+	var exercise Exercise
+	if err := json.Unmarshal([]byte(`{"id":"ex-1","skill":"skill-local","skill_code":"canonical-skill"}`), &exercise); err != nil {
+		t.Fatalf("unmarshal exercise: %v", err)
+	}
+	if exercise.Skill != "skill-local" || exercise.SkillCode != "canonical-skill" {
+		t.Fatalf("local/canonical skill codes were conflated: %+v", exercise)
+	}
 }

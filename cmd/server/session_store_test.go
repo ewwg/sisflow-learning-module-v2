@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -178,8 +179,29 @@ func TestSessionJournalRejectsIdentityMismatch(t *testing.T) {
 	if err := app.saveJournal("session-a", "course-a", nil); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := app.loadJournal("session-b", "course-a"); err == nil {
-		t.Fatal("expected identity mismatch")
+
+	// Keep the lookup key stable, but corrupt the identity stored in the journal.
+	// A different session ID normally resolves to a different hashed path and
+	// therefore tests a missing journal, not identity validation.
+	path := app.journalPath("session-a", "course-a")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var journal sessionJournal
+	if err := json.Unmarshal(data, &journal); err != nil {
+		t.Fatal(err)
+	}
+	journal.SessionID = "session-b"
+	data, err = json.Marshal(journal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := app.loadJournal("session-a", "course-a"); err == nil || !strings.Contains(err.Error(), "identity mismatch") {
+		t.Fatalf("expected identity mismatch, got %v", err)
 	}
 }
 

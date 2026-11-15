@@ -300,37 +300,57 @@ func (a *learningApp) syncLearningRuntimeEvents(sessionID, courseID string, acti
 
 // rebuildSessionSkillResultsTx derives skill evidence only through the existing
 // curriculum map: module_topics -> module_skill_operations -> skills/operations.
-// topic_id and operation code are supplied by the exercise; skill_id is never
-// invented or copied from a course-local string.
+// Legacy bundles identify the topic by database topic_id. CPS bundles identify
+// it by module_code + topic_code and constrain the mapping with skill_code.
+// The canonical skill_id always comes from the database relation, never from
+// a course-local CPS identifier.
 func rebuildSessionSkillResultsTx(tx *sql.Tx, sessionID string) error {
 	_, err := tx.Exec(`
 		WITH valid AS (
-			SELECT te.payload->>'topic_id' AS section_id,
+			SELECT mt.id::text AS section_id,
 			       sk.id::text AS skill_id,
 			       op.id::text AS operation_id,
 			       op.code AS operation_code,
 			       COALESCE((te.payload->>'correct')::boolean, false) AS correct,
 			       COALESCE(NULLIF(te.payload->>'exerciseId',''), NULLIF(te.payload->>'exercise_id',''), te.task_id, '') AS exercise_id,
 			       COALESCE(NULLIF(te.payload->>'course_id',''), '') AS course_id,
+			       CASE WHEN jsonb_typeof(te.payload->'required_evidence') = 'array'
+			            THEN te.payload->'required_evidence' ELSE '[]'::jsonb END AS required_evidence,
 			       te.created_at
 			FROM public.telemetry_events te
-			JOIN public.module_topics mt ON mt.id::text = te.payload->>'topic_id'
+			JOIN public.module_topics mt
+			  ON (NULLIF(te.payload->>'topic_id','') IS NOT NULL AND mt.id::text = te.payload->>'topic_id')
+			  OR (NULLIF(te.payload->>'module_code','') IS NOT NULL
+			      AND NULLIF(te.payload->>'topic_code','') IS NOT NULL
+			      AND mt.code = te.payload->>'topic_code')
+			JOIN public.modules m ON m.id = mt.module_id
+			 AND (COALESCE(te.payload->>'module_code','') = '' OR m.code = te.payload->>'module_code')
 			JOIN public.module_skill_operations mso ON mso.topic_id = mt.id
 			JOIN public.skills sk ON sk.id = mso.skill_id
+			 AND (COALESCE(te.payload->>'skill_code','') = '' OR sk.code = te.payload->>'skill_code')
 			JOIN public.operations op ON op.id = mso.operation_id
 			                         AND op.code = te.payload->>'operation'
 			WHERE te.session_id = $1
 			  AND te.event_type = 'learning_answer_evaluated'
-			  AND COALESCE(te.payload->>'topic_id','') <> ''
+			  AND (COALESCE(te.payload->>'topic_id','') <> '' OR
+			       (COALESCE(te.payload->>'module_code','') <> '' AND
+			        COALESCE(te.payload->>'topic_code','') <> '' AND
+			        COALESCE(te.payload->>'skill_code','') <> ''))
+		), evidence_criteria AS (
+			SELECT v.section_id, v.skill_id,
+			       COALESCE(jsonb_agg(DISTINCT ev.value) FILTER (WHERE ev.value <> ''), '[]'::jsonb) AS required_evidence
+			FROM valid v
+			CROSS JOIN LATERAL jsonb_array_elements_text(v.required_evidence) AS ev(value)
+			GROUP BY v.section_id, v.skill_id
 		), totals AS (
 			SELECT section_id, skill_id, COUNT(*)::integer AS attempts,
 			       COUNT(*) FILTER (WHERE correct)::integer AS correct,
 			       COUNT(DISTINCT NULLIF(COALESCE(course_id,'') || ':' || exercise_id, ':'))::integer AS exercise_count,
-		       COUNT(DISTINCT (created_at AT TIME ZONE 'UTC')::date)::integer AS active_days,
-		       MAX(created_at) AS assessed_at,
-		       COALESCE(jsonb_agg(DISTINCT to_jsonb(COALESCE(course_id,'') || ':' || exercise_id)) FILTER (WHERE exercise_id <> ''),'[]'::jsonb) AS exercise_ids,
-		       COALESCE(jsonb_agg(DISTINCT to_jsonb(((created_at AT TIME ZONE 'UTC')::date)::text)),'[]'::jsonb) AS active_dates,
-		       COALESCE(jsonb_agg(DISTINCT to_jsonb(course_id)) FILTER (WHERE course_id <> ''),'[]'::jsonb) AS course_ids
+			       COUNT(DISTINCT (created_at AT TIME ZONE 'UTC')::date)::integer AS active_days,
+			       MAX(created_at) AS assessed_at,
+			       COALESCE(jsonb_agg(DISTINCT to_jsonb(COALESCE(course_id,'') || ':' || exercise_id)) FILTER (WHERE exercise_id <> ''),'[]'::jsonb) AS exercise_ids,
+			       COALESCE(jsonb_agg(DISTINCT to_jsonb(((created_at AT TIME ZONE 'UTC')::date)::text)),'[]'::jsonb) AS active_dates,
+			       COALESCE(jsonb_agg(DISTINCT to_jsonb(course_id)) FILTER (WHERE course_id <> ''),'[]'::jsonb) AS course_ids
 			FROM valid GROUP BY section_id, skill_id
 		), op_totals AS (
 			SELECT section_id, skill_id, operation_id, operation_code,
@@ -347,7 +367,7 @@ func rebuildSessionSkillResultsTx(tx *sql.Tx, sessionID string) error {
 			         'total_attempts',attempts,'total_correct',correct,
 			         'accuracy',CASE WHEN attempts=0 THEN 0 ELSE ROUND(correct::numeric/attempts,4) END,
 			         'exercise_count',exercise_count,'active_days',active_days,
-		         'exercise_ids',exercise_ids,'active_dates',active_dates)
+			         'exercise_ids',exercise_ids,'active_dates',active_dates)
 			         ORDER BY operation_id) AS operations
 			FROM op_totals GROUP BY section_id, skill_id
 		)
@@ -360,9 +380,11 @@ func rebuildSessionSkillResultsTx(tx *sql.Tx, sessionID string) error {
 		            ELSE 'introduced' END,
 		       t.attempts,t.correct,COALESCE(o.operations,'[]'::jsonb),
 		       jsonb_build_object('exercise_count',t.exercise_count,'active_days',t.active_days,
-		         'exercise_ids',t.exercise_ids,'active_dates',t.active_dates,'course_ids',t.course_ids),
+		         'exercise_ids',t.exercise_ids,'active_dates',t.active_dates,'course_ids',t.course_ids,
+		         'required_evidence',COALESCE(ec.required_evidence,'[]'::jsonb)),
 		       t.assessed_at
 		FROM totals t LEFT JOIN op_json o USING(section_id,skill_id)
+		LEFT JOIN evidence_criteria ec USING(section_id,skill_id)
 		ON CONFLICT(session_id,section_id,skill_id) DO UPDATE SET
 		 level=EXCLUDED.level,total_attempts=EXCLUDED.total_attempts,total_correct=EXCLUDED.total_correct,
 		 operations=EXCLUDED.operations,evidence=EXCLUDED.evidence,assessed_at=EXCLUDED.assessed_at
@@ -973,7 +995,17 @@ func (a *learningApp) loadJournal(sessionID, courseID string) ([]json.RawMessage
 	if checksum != journal.Checksum {
 		return nil, fmt.Errorf("session journal checksum mismatch")
 	}
-	return journal.Actions, nil
+	// MarshalIndent formats embedded RawMessage values on disk. Return compact
+	// action JSON so callers see stable payloads regardless of journal formatting.
+	actions := make([]json.RawMessage, len(journal.Actions))
+	for i, action := range journal.Actions {
+		var compact bytes.Buffer
+		if err := json.Compact(&compact, action); err != nil {
+			return nil, fmt.Errorf("compact session journal action %d: %w", i+1, err)
+		}
+		actions[i] = append(json.RawMessage(nil), compact.Bytes()...)
+	}
+	return actions, nil
 }
 
 func (a *learningApp) restoreSession(sessionID, courseID string) (*learningruntime.Session, []json.RawMessage, error) {
