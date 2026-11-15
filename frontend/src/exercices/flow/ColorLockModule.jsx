@@ -195,8 +195,10 @@ export default function ColorLockModule({ exercise = {}, onComplete }) {
       });
       setPhase("level-intro");
     } else {
-      // Финал модуля
-      const perfectCount = levels.filter((l) => nextProgressPerfect(l)).length;
+      // Финал модуля. progress уже содержит последний уровень (см. finalizeLevel),
+      // поэтому считаем perfect по свежему прогрессу, а бонус плюсуем к уже
+      // накопленному currency_total.
+      const perfectCount = levels.filter((l) => isLevelPerfect(l)).length;
       const moduleBonus = computeModuleBonus(perfectCount, levels.length);
       const nextProgress = {
         ...progress,
@@ -218,10 +220,12 @@ export default function ColorLockModule({ exercise = {}, onComplete }) {
   };
 
   // хелпер: perfect ли уровень по текущему прогрессу
-  const nextProgressPerfect = (level) => {
+  const isLevelPerfect = (level) => {
     const lp = progress.levels?.[level.id];
     return !!lp?.perfect;
   };
+  // обратная совместимость — если кто-то звал по старому имени
+  const nextProgressPerfect = isLevelPerfect;
 
   // ── Старт уровня ──────────────────────────────────────────────────────────
   const startLevel = (idx) => {

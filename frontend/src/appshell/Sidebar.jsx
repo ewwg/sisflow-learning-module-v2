@@ -12,6 +12,14 @@ const NAV_ITEMS = [
     { to: "/settings", label: "Settings", icon: "settings" },
 ];
 
+// SisFlow conditioning-экраны — отдельная группа, чтобы визуально выделить
+// сисси-специфичные практики (аффирмации, квесты, дневник) от учебных модулей.
+const SISFLOW_ITEMS = [
+    { to: "/flow/quests", label: "Дневные квесты", icon: "sparkle" },
+    { to: "/flow/affirmations", label: "Аффирмации", icon: "sparkle" },
+    { to: "/flow/diary", label: "Дневник рефлексии", icon: "book" },
+];
+
 export default function Sidebar() {
     const location = useLocation();
     const match = /^\/learning\/([^/]+)/.exec(location.pathname);
@@ -76,6 +84,27 @@ function DefaultSidebar() {
                     </NavLink>
                 ))}
             </nav>
+
+            <div className="app__nav-group">
+                <div className="app__nav-group-label">SisFlow</div>
+                <nav className="app__nav">
+                    {SISFLOW_ITEMS.map((item) => (
+                        <NavLink
+                            key={item.to}
+                            to={item.to}
+                            className={({ isActive }) =>
+                                "app__nav-item" + (isActive ? " is-active" : "")
+                            }
+                        >
+                            <span className="app__nav-icon">
+                                <Icon name={item.icon} size={20} />
+                            </span>
+                            <span className="app__nav-label">{item.label}</span>
+                        </NavLink>
+                    ))}
+                </nav>
+            </div>
+
             <UserCard />
         </aside>
     );

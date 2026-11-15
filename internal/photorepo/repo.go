@@ -607,16 +607,39 @@ func (c *materialCache) Put(key string, value Material) {
 // 	return false, nil
 // }
 func (r *Repo) HasAnyForQuery(q PhotoQuery) (bool, error) {
-	if q.Code != "" { /* ... */ }
-	if q.Role == "exercise" { q.Role = "lesson" }
+	if q.Code != "" {
+		// Code-only lookup: короткий путь, минуя теговые условия.
+		var n int
+		err := r.DB.QueryRow(
+			`SELECT COUNT(*) FROM photos WHERE code = $1`, q.Code,
+		).Scan(&n)
+		if err != nil {
+			return false, err
+		}
+		if n > 0 {
+			return true, nil
+		}
+		// Не нашли по коду — продолжаем по остальным условиям (tags и т.д.),
+		// чтобы caller'у не вернуть ложно-отрицательный результат, если он
+		// передал Code «на всякий случай» вместе с реальными тегами.
+	}
+
+	// В БД все фото role=lesson. Подменяем exercise на lesson.
+	if q.Role == "exercise" {
+		q.Role = "lesson"
+	}
 
 	if ok, err := r.existsForQuery(q, false); err != nil {
 		return false, err
-	} else if ok { return true, nil }
+	} else if ok {
+		return true, nil
+	}
 
 	if ok, err := r.existsForQuery(q, true); err != nil {
 		return false, err
-	} else if ok { return true, nil }
+	} else if ok {
+		return true, nil
+	}
 
 	return false, nil
 }

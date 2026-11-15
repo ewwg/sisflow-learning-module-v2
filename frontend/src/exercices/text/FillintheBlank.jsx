@@ -1,242 +1,120 @@
-import React, { useState } from 'react';
+import React, { useState } from "react";
 
-export default function TestQuiz() {
-  // Задание: заполнить пропуски в коде
-  // Помечаем пропуски специальным токеном "__BLANK__"
-  const challenge = {
-    title: "Инициализация канала и запуск горутины",
-    description: "Заполните пропуски в коде, чтобы правильно создать небуферизованный канал для целых чисел и запустить горутину-воркер.",
-    codeParts: [
-      "func worker(ch __BLANK_1__(chan int)) {\n    val := <-ch\n    fmt.Println(val)\n}\n\nfunc main() {\n    // Создаем небуферизованный канал\n    ch := __BLANK_2__(make)(chan int)\n\n    // Запускаем воркер асинхронно\n    __BLANK_3__(go) worker(ch)\n\n    ch <- 42\n}"
-    ],
-    blanks: {
-      BLANK_1: { placeholder: "тип", answer: "chan int", hint: "Укажите тип канала" },
-      BLANK_2: { placeholder: "функция", answer: "make", hint: "Функция выделения памяти для каналов/мап" },
-      BLANK_3: { placeholder: "оператор", answer: "go", hint: "Ключевое слово для запуска горутины" }
-    },
-    explanation: "Для создания каналов в Go используется встроенная функция make, тип канала объявляется как chan T, а для запуска асинхронной функции применяется ключевое слово go."
-  };
+/**
+ * FillintheBlank.jsx — формат text/fill_blank.
+ * Предложение с пропуском; учащийся вводит слово/фразу, проверка по списку
+ * answers (с нормализацией: trim + lowercase + ё→е).
+ *
+ * Контракт exercise (registry.jsx sample):
+ *   { id, prompt: "Сегодня я пошла ___ в магазин.", answers: ["одной", "одна"],
+ *     hint?: "В какой форме — женский род?", explanation?: "Женский род: одна/одной.",
+ *     placeholder?: "впишите ответ" }
+ *
+ * Прогресс: по зачёту вызывается onComplete({ id, passed, answer, attempts }).
+ * Ретраи не ограничены.
+ *
+ * История: изначально файл случайно экспортировал function TestQuiz с хардкодным
+ * Go-горутин-тестом (см. отдельный TestQuiz.jsx). Это переименование ломало
+ * DevTools и stack traces, а контент был не по теме сисси-курса. Здесь —
+ * настоящая реализация fill_blank под контент из registry/practice.
+ */
 
-  // Более чистая структура для рендеринга интерактивных строк кода с инпутами:
-  const codeLines = [
-    { text: "func worker(ch " },
-    { type: "blank", id: "BLANK_1", answer: "chan int" },
-    { text: ") {\n    val := <-ch\n}\n\nfunc main() {\n    // Создаем канал\n    ch := " },
-    { type: "blank", id: "BLANK_2", answer: "make" },
-    { text: "(chan int)\n\n    // Запускаем горутину\n    " },
-    { type: "blank", id: "BLANK_3", answer: "go" },
-    { text: " worker(ch)\n    ch <- 42\n}" }
-  ];
+export function normalizeRu(text) {
+  return String(text || "")
+    .toLowerCase()
+    .replace(/ё/g, "е")
+    .trim();
+}
 
-  const [inputs, setInputs] = useState({
-    BLANK_1: "",
-    BLANK_2: "",
-    BLANK_3: ""
-  });
+export default function FillintheBlank({ exercise = {}, onComplete, minChars = 1 }) {
+  const {
+    id = "fill-blank",
+    prompt = "Заполните пропуск.",
+    hint,
+    answers = [],
+    accepted_answers: alt = [],
+    explanation,
+    placeholder = "впишите ответ",
+  } = exercise || {};
 
-  const [isSubmitted, setIsSubmitted] = useState(false);
-  const [results, setResults] = useState({});
+  const acceptable = Array.from(new Set([...answers, ...alt].map(normalizeRu).filter(Boolean)));
 
-  const handleInputChange = (id, value) => {
-    if (isSubmitted) return;
-    setInputs(prev => ({ ...prev, [id]: value }));
-  };
+  const [value, setValue] = useState("");
+  const [result, setResult] = useState(null); // { passed, given, attempt }
+  const [attempt, setAttempt] = useState(0);
+  const [showExpl, setShowExpl] = useState(false);
+  const [done, setDone] = useState(false);
 
-  const checkAnswers = () => {
-    const newResults = {};
-    let allCorrect = true;
+  const canSubmit = value.trim().length >= minChars;
 
-    Object.keys(challenge.blanks).forEach(id => {
-      const userVal = inputs[id].trim().toLowerCase();
-      const correctVal = challenge.blanks[id].answer.toLowerCase();
-      const isMatch = userVal === correctVal;
-      newResults[id] = isMatch;
-      if (!isMatch) allCorrect = false;
-    });
-
-    setResults(newResults);
-    setIsSubmitted(true);
-  };
-
-  const resetQuiz = () => {
-    setInputs({ BLANK_1: "", BLANK_2: "", BLANK_3: "" });
-    setIsSubmitted(false);
-    setResults({});
-  };
-
-  const styles = {
-    wrapper: {
-      minHeight: '100vh',
-      backgroundColor: '#0f172a',
-      color: '#f8fafc',
-      display: 'flex',
-      alignItems: 'center',
-      justifyContent: 'center',
-      fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
-      padding: '20px',
-      boxSizing: 'border-box'
-    },
-    card: {
-      width: '100%',
-      maxWidth: '640px',
-      backgroundColor: '#1e293b',
-      borderRadius: '24px',
-      padding: '32px',
-      boxShadow: '0 20px 25px -5px rgba(0, 0, 0, 0.3)',
-      border: '1px solid #334155',
-      boxSizing: 'border-box'
-    },
-    title: {
-      fontSize: '18px',
-      fontWeight: 'bold',
-      marginBottom: '8px',
-      lineHeight: '1.4'
-    },
-    subtitle: {
-      fontSize: '13px',
-      color: '#94a3b8',
-      marginBottom: '20px'
-    },
-    codeBox: {
-      backgroundColor: '#0b0f19',
-      border: '1px solid #334155',
-      borderRadius: '16px',
-      padding: '16px',
-      fontFamily: 'monospace',
-      fontSize: '13px',
-      color: '#cbd5e1',
-      marginBottom: '20px',
-      overflowX: 'auto',
-      whiteSpace: 'pre-wrap',
-      lineHeight: '1.7',
-      boxSizing: 'border-box'
-    },
-    inputField: (isCorrectState, isSubmittedState) => {
-      let borderColor = '#334155';
-      let bg = '#1e293b';
-      let color = '#38bdf8';
-
-      if (isSubmittedState) {
-        if (isCorrectState) {
-          borderColor = '#10b981';
-          bg = 'rgba(16, 185, 129, 0.1)';
-          color = '#34d399';
-        } else {
-          borderColor = '#f43f5e';
-          bg = 'rgba(244, 63, 94, 0.1)';
-          color = '#fb7185';
-        }
+  const onSubmit = () => {
+    const given = normalizeRu(value);
+    const passed = acceptable.length > 0 && acceptable.includes(given);
+    const nextAttempt = attempt + 1;
+    setAttempt(nextAttempt);
+    setResult({ passed, given, attempt: nextAttempt });
+    if (passed && !done) {
+      setDone(true);
+      if (typeof onComplete === "function") {
+        onComplete({ id, passed: true, answer: value, attempts: nextAttempt });
       }
-
-      return {
-        backgroundColor: bg,
-        border: `1px solid ${borderColor}`,
-        borderRadius: '8px',
-        color: color,
-        padding: '4px 8px',
-        fontSize: '13px',
-        fontFamily: 'monospace',
-        outline: 'none',
-        width: '110px',
-        textAlign: 'center',
-        display: 'inline-block',
-        margin: '0 4px',
-        boxSizing: 'border-box'
-      };
-    },
-    actionBtn: (enabled) => ({
-      width: '100%',
-      padding: '16px',
-      backgroundColor: enabled ? '#6366f1' : '#334155',
-      color: enabled ? '#fff' : '#94a3b8',
-      border: 'none',
-      borderRadius: '14px',
-      fontSize: '15px',
-      fontWeight: 'bold',
-      cursor: enabled ? 'pointer' : 'not-allowed',
-      boxSizing: 'border-box'
-    })
+    }
   };
 
-  const isFormFilled = Object.values(inputs).every(val => val.trim().length > 0);
-  const allCorrect = Object.values(results).every(Boolean) && isSubmitted;
+  const onRetry = () => {
+    setResult(null);
+    setValue("");
+    setShowExpl(false);
+  };
 
   return (
-    <div style={styles.wrapper}>
-      <div style={styles.card}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '11px', color: '#94a3b8', marginBottom: '12px', textTransform: 'uppercase', letterSpacing: '1px' }}>
-          <span>Code Gap / Заполнение пропусков</span>
-          <span style={{ color: '#818cf8' }}>Практика синтаксиса</span>
-        </div>
-        
-        <h2 style={styles.title}>{challenge.title}</h2>
-        <p style={styles.subtitle}>{challenge.description}</p>
+    <section className="lf-describe" data-format="fill_blank" data-exercise-id={id}>
+      <header className="lf-meta">
+        <span className="lf-badge">TEXT · Заполни пропуск</span>
+        {exercise?.level ? <span className="lf-level">Уровень {exercise.level}</span> : null}
+      </header>
 
-        {/* Блок кода с полями ввода */}
-        <div style={styles.codeBox}>
-          {codeLines.map((part, index) => {
-            if (part.type === 'blank') {
-              const isCorrect = results[part.id];
-              return (
-                <input
-                  key={index}
-                  type="text"
-                  placeholder="..."
-                  value={inputs[part.id]}
-                  disabled={isSubmitted}
-                  onChange={(e) => handleInputChange(part.id, e.target.value)}
-                  style={styles.inputField(isCorrect, isSubmitted)}
-                />
-              );
-            }
-            return <span key={index}>{part.text}</span>;
-          })}
-        </div>
+      <h3 className="lf-prompt">{prompt}</h3>
+      {hint ? <p className="lf-hint">{hint}</p> : null}
 
-        {/* Подсказки или статус */}
-        {!isSubmitted && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', marginBottom: '20px' }}>
-            <span style={{ fontSize: '12px', color: '#64748b', fontWeight: 'bold' }}>💡 Подсказки к пропускам:</span>
-            {Object.keys(challenge.blanks).map(key => (
-              <span key={key} style={{ fontSize: '12px', color: '#94a3b8' }}>
-                • <strong style={{ color: '#cbd5e1' }}>{key}:</strong> {challenge.blanks[key].hint}
-              </span>
-            ))}
-          </div>
-        )}
+      <input
+        type="text"
+        className="lf-textarea"
+        value={value}
+        onChange={(e) => setValue(e.target.value)}
+        disabled={Boolean(result)}
+        placeholder={placeholder}
+        aria-label="Ваш ответ"
+        style={{ minHeight: "auto", padding: "10px 12px", fontFamily: "inherit" }}
+      />
 
-        {/* Блок обратной связи после отправки */}
-        {isSubmitted && (
-          <div style={{ 
-            padding: '16px', borderRadius: '14px', marginBottom: '20px',
-            backgroundColor: allCorrect ? 'rgba(16, 185, 129, 0.1)' : 'rgba(244, 63, 94, 0.1)',
-            border: `1px solid ${allCorrect ? '#10b981' : '#f43f5e'}`
-          }}>
-            <h3 style={{ fontSize: '15px', fontWeight: 'bold', marginBottom: '4px', color: allCorrect ? '#34d399' : '#fb7185' }}>
-              {allCorrect ? '🎉 Великолепно! Все пропуски заполнены верно.' : '⚠️ Есть ошибки в ответах. Проверьте выделенные поля.'}
-            </h3>
-            <p style={{ fontSize: '13px', color: '#cbd5e1', lineHeight: '1.4', marginTop: '6px' }}>
-              {challenge.explanation}
-            </p>
-          </div>
-        )}
-
-        {/* Кнопка действия */}
-        {!isSubmitted ? (
-          <button 
-            style={styles.actionBtn(isFormFilled)} 
-            disabled={!isFormFilled}
-            onClick={checkAnswers}
-          >
-            Проверить код
+      <div className="lf-textarea-foot">
+        {!result ? (
+          <button type="button" className="lf-btn lf-btn--primary" onClick={onSubmit} disabled={!canSubmit}>
+            Проверить
           </button>
         ) : (
-          <button style={styles.actionBtn(true)} onClick={resetQuiz}>
-            Пройти заново
+          <button type="button" className="lf-btn" onClick={onRetry}>
+            Попробовать ещё раз
           </button>
         )}
-
       </div>
-    </div>
+
+      {result ? (
+        <div className="lf-result">
+          <div className={`lf-banner ${result.passed ? "lf-banner--ok" : "lf-banner--bad"}`}>
+            {result.passed ? "Зачёт. Точно в цель." : "Не совсем. Подумай над формой слова."}
+          </div>
+          {explanation ? (
+            <div className="lf-ref">
+              <button type="button" className="lf-link" onClick={() => setShowExpl((s) => !s)}>
+                {showExpl ? "Скрыть разбор" : "Показать разбор"}
+              </button>
+              {showExpl ? <p className="lf-explanation">{explanation}</p> : null}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+    </section>
   );
 }

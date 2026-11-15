@@ -38,6 +38,11 @@ import VisualFlashTrainer from "../exercices/photo/VisualFlashTrainer";
 // SisFlow пилотный модуль «Color Lock» (обёртка над ColorPaletteQuiz)
 import ColorLockModule from "../exercices/flow/ColorLockModule";
 
+// SisFlow conditioning-модули (аффирмации, квесты, рефлексия)
+import AffirmationLoop from "../exercices/flow/AffirmationLoop";
+import DailyQuestDashboard from "../exercices/flow/DailyQuestDashboard";
+import ReflectionDiary from "../exercices/flow/ReflectionDiary";
+
 const PhotoComponents = {
   // Новые F1-F6
   photo_single_choice: PhotoSingleChoice,
@@ -46,13 +51,13 @@ const PhotoComponents = {
   photo_match: PhotoMatch,
   photo_describe: DescribeOutfitQuiz,
   photo_flashcards: FlashcardsQuiz,
-  cinematic_caption: CinematicCaptionQuiz, // <--- ДОБАВИТЬ СЮДА
+  cinematic_caption: CinematicCaptionQuiz,
   visual_flash: VisualFlashTrainer,
 
   // Старые фото
   hotspot: HotspotQuiz,
-  color_palette_quiz: ColorPaletteQuiz, // <--- добавляем суффикс _quiz
-  color_palette: ColorPaletteQuiz,      // оставляем на всякий случай
+  color_palette_quiz: ColorPaletteQuiz,
+  color_palette: ColorPaletteQuiz,      // алиас на всякий случай
   capsule_builder: CapsuleBuilderQuiz,
   layering_builder: LayeringBuilderQuiz,
   moodboard: MoodboardQuiz,
@@ -73,6 +78,9 @@ const PhotoComponents = {
 
   // SisFlow-модули
   color_lock_module: ColorLockModule,
+  affirmation_loop: AffirmationLoop,
+  daily_quest_dashboard: DailyQuestDashboard,
+  reflection_diary: ReflectionDiary,
 };
 
 export default function Practice() {

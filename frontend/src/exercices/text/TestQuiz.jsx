@@ -1,42 +1,81 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 
-export default function TestQuiz() {
+/**
+ * TestQuiz.jsx — формат text/test_quiz (демо).
+ *
+ * ВНИМАНИЕ: этот компонент — пилотный хардкодный тест по Go-горутинам. Он
+ * оставлен в реестре как демонстрационный полигон, но должен работать в общей
+ * обвязке Practice.jsx: принимать проп exercise (контент) и звать onComplete
+ * по завершению, иначе кнопка «дальше» Practice.jsx:261-267 не сработает и
+ * пользователь застрянет.
+ *
+ * Контракт:
+ *   props: { exercise = {}, onComplete }
+ *   exercise.questions?: [ { id, title, code?, options: [{id,text,correct}], explanation } ]
+ *     — если задано, используется вместо хардкода.
+ *   onComplete({ id, passed, score, total, attempts }) вызывается на финальном
+ *     экране ровно один раз.
+ *
+ * Без exercise.questions компонент откатывается к встроенному демо по Go,
+ * но всё равно зовёт onComplete на финальном экране.
+ */
+
+const DEFAULT_QUESTIONS = [
+  {
+    id: 1,
+    title: "Что произойдет при записи в небуферизованный канал без горутины-получателя?",
+    code: "ch := make(chan int)\nch <- 42 // Что здесь?",
+    options: [
+      { id: 'A', text: "Произойдет блокировка горутины (Deadlock)", correct: true },
+      { id: 'B', text: "Значение запишется в буфер по умолчанию", correct: false },
+      { id: 'C', text: "Компилятор выдаст ошибку синтаксиса", correct: false }
+    ],
+    explanation: "В Go запись в небуферизованный канал блокирует отправляющую горутину, пока другая горутина не начнет чтение."
+  },
+  {
+    id: 2,
+    title: "Какое ключевое слово используется для запуска новой горутины в Go?",
+    code: "func main() {\n    worker()\n}",
+    options: [
+      { id: 'A', text: "async worker()", correct: false },
+      { id: 'B', text: "go worker()", correct: true },
+      { id: 'C', text: "spawn worker()", correct: false }
+    ],
+    explanation: "Ключевое слово go запускает функцию асинхронно в новом легком потоке."
+  }
+];
+
+export default function TestQuiz({ exercise = {}, onComplete }) {
+  const questions = (Array.isArray(exercise?.questions) && exercise.questions.length > 0)
+    ? exercise.questions
+    : DEFAULT_QUESTIONS;
+  const exerciseId = exercise?.id || "test-quiz";
+
   const [screen, setScreen] = useState('setup');
   const [questionIndex, setQuestionIndex] = useState(1);
   const [score, setScore] = useState(0);
   const [selectedOption, setSelectedOption] = useState(null);
-
-  const questions = [
-    {
-      id: 1,
-      title: "Что произойдет при записи в небуферизованный канал без горутины-получателя?",
-      code: "ch := make(chan int)\nch <- 42 // Что здесь?",
-      options: [
-        { id: 'A', text: "Произойдет блокировка горутины (Deadlock)", correct: true },
-        { id: 'B', text: "Значение запишется в буфер по умолчанию", correct: false },
-        { id: 'C', text: "Компилятор выдаст ошибку синтаксиса", correct: false }
-      ],
-      explanation: "В Go запись в небуферизованный канал блокирует отправляющую горутину, пока другая горутина не начнет чтение."
-    },
-    {
-      id: 2,
-      title: "Какое ключевое слово используется для запуска новой горутины в Go?",
-      code: "func main() {\n    worker()\n}",
-      options: [
-        { id: 'A', text: "async worker()", correct: false },
-        { id: 'B', text: "go worker()", correct: true },
-        { id: 'C', text: "spawn worker()", correct: false }
-      ],
-      explanation: "Ключевое слово go запускает функцию асинхронно в новом легком потоке."
-    }
-  ];
+  const [attempts, setAttempts] = useState(0);
+  const [completedFired, setCompletedFired] = useState(false);
 
   const currentQ = questions[questionIndex - 1];
+
+  // Финальный экран: зовём onComplete ровно один раз.
+  useEffect(() => {
+    if (screen === 'results' && !completedFired) {
+      setCompletedFired(true);
+      const passed = score >= Math.ceil(questions.length / 2);
+      if (typeof onComplete === 'function') {
+        onComplete({ id: exerciseId, passed, score, total: questions.length, attempts });
+      }
+    }
+  }, [screen, completedFired, score, attempts, questions.length, exerciseId, onComplete]);
 
   const handleSelect = (opt) => setSelectedOption(opt);
 
   const confirmAnswer = () => {
     if (!selectedOption) return;
+    setAttempts((a) => a + 1);
     if (selectedOption.correct) setScore(score + 1);
     setScreen('feedback');
   };
@@ -49,6 +88,15 @@ export default function TestQuiz() {
     } else {
       setScreen('results');
     }
+  };
+
+  const startOver = () => {
+    setSelectedOption(null);
+    setQuestionIndex(1);
+    setScore(0);
+    setAttempts(0);
+    setCompletedFired(false);
+    setScreen('quiz');
   };
 
   const styles = {

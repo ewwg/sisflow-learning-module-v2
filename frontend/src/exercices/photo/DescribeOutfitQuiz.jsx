@@ -220,7 +220,7 @@ export default function DescribeOutfitQuiz({
               <button type="button" className="lf-link" onClick={() => setShowRef((s) => !s)}>
                 {showRef ? 'Скрыть эталонный разбор' : 'Показать эталонный разбор наставницы'}
               </button>
-              {showRef ? <p className="lf-explanation">{isCorrect ? explanation : (wrong_explanation || explanation)}</p> : null}
+              {showRef ? <p className="lf-explanation">{result.passed ? explanation : (exercise?.wrong_explanation || explanation)}</p> : null}
             </div>
           ) : null}
         </div>

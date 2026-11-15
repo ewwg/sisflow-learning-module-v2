@@ -32,13 +32,18 @@ import CinematicCaptionQuiz from './photo/CinematicCaptionQuiz';
 // ── SISFLOW пилотный модуль «Color Lock» (обёртка над ColorPaletteQuiz) ────
 import ColorLockModule from "./flow/ColorLockModule";
 
+// ── SISFLOW conditioning-модули (аффирмации, квесты, рефлексия) ───────────
+import AffirmationLoop from "./flow/AffirmationLoop";
+import DailyQuestDashboard from "./flow/DailyQuestDashboard";
+import ReflectionDiary from "./flow/ReflectionDiary";
+
 
 
 export const CATEGORIES = [
-  { id: "all", label: "Все", count: 18 },
-  { id: "photo", label: "По фото", count: 10 },
+  { id: "all", label: "Все", count: 25 },
+  { id: "photo", label: "По фото", count: 17 },
   { id: "text", label: "Текстовые", count: 7 },
-  { id: "flow", label: "SisFlow", count: 1 },
+  { id: "flow", label: "SisFlow", count: 4 },
 ];
 
 export const EXERCISES = [
@@ -399,6 +404,91 @@ export const EXERCISES = [
       instruction: "Цветовой импринтинг. Узнавай розовый, собирай палитры, формировай цветовое тело.",
       // persistKey по умолчанию: "sisflow_color_lock_pilot"
       // progression переопределяется через sample.progression (см. colorLockProgression.js)
+    }
+  },
+
+  {
+    // ── Аффирмационный цикл (FLOW-A1) ─────────────────────────────────────
+    // Ритмичное повторение аффирмаций с таймером. Базовый conditioning-слой.
+    // standalone: true — Practice.jsx запустит его напрямую через sample.
+    slug: "affirmation-loop",
+    format: "affirmation_loop",
+    category: "flow",
+    title: "AffirmationLoop",
+    titleRu: "Аффирмационный цикл",
+    tag: "SisFlow",
+    level: 1,
+    description: "Ритмичное повторение аффирмаций: фраза → состояние. 7 повторов × интервал.",
+    component: AffirmationLoop,
+    standalone: true,
+    sample: {
+      id: "affirmation-loop-demo",
+      title: "Аффирмационный цикл",
+      instruction: "Повторяй фразу вслух или про себя в заданном ритме.",
+      repeats: 7,
+      interval_ms: 4000,
+      phrases: [
+        { id: "a01", text: "Я разрешаю себе быть мягкой.", hint: "Глубокий вдох на каждый повтор.", praise: "Хорошая девочка" },
+        { id: "a02", text: "Мне нравится быть девочкой.", hint: "Произноси медленно, без спешки.", praise: "Хорошая девочка" },
+        { id: "a03", text: "Я привлекаю мужчин.", hint: "Представь взгляд, направленный на тебя.", praise: "Хорошая девочка" }
+      ]
+    }
+  },
+
+  {
+    // ── Дневные квесты (FLOW-E3) ──────────────────────────────────────────
+    // Сводка 3-5 микро-задач на день + розовая валюта. Дашборд агрегирует
+    // прогресс, реальный запуск конкретного упражнения делает платформа.
+    slug: "daily-quest-dashboard",
+    format: "daily_quest_dashboard",
+    category: "flow",
+    title: "DailyQuestDashboard",
+    titleRu: "Дневные квесты",
+    tag: "SisFlow",
+    level: 2,
+    description: "Микро-задачи на день, связывающие все движки в единую практику + валюта.",
+    component: DailyQuestDashboard,
+    standalone: true,
+    sample: {
+      id: "daily-quest-demo",
+      title: "Дневные квесты",
+      instruction: "Микро-задачи на сегодня. Отметь то, что выполнила.",
+      currency_name: "лепестки",
+      currency_per_quest: 5,
+      bonus_for_all: 10,
+      quests: [
+        { id: "q01", title: "Цветовая палитра", group: "conditioning", description: "1 сессия Color Lock: выбрать розовый среди 8 цветов.", open_url: "/practice?slug=color-lock-module", check_in: false, reward: 5 },
+        { id: "q02", title: "Аффирмация дня", group: "conditioning", description: "1 цикл аффирмаций (7 повторов).", open_url: "/practice?slug=affirmation-loop", check_in: false, reward: 5 },
+        { id: "q03", title: "Дневник рефлексии", group: "psychology", description: "Ответить на 3 промпта сегодняшнего дня.", open_url: "/practice?slug=reflection-diary", check_in: false, reward: 5 },
+        { id: "q04", title: "Женский час", group: "ritual", description: "30 минут в женском образе (одежда, голос, жесты).", check_in: true, reward: 5 }
+      ]
+    }
+  },
+
+  {
+    // ── Дневник рефлексии (FLOW-B3) ───────────────────────────────────────
+    // Ежедневный самоотчёт по промптам. Самонаблюдение, не оценочный.
+    // Тексты ответов НЕ уходят в телеметрию — только мета (слов, настроение).
+    slug: "reflection-diary",
+    format: "reflection_diary",
+    category: "flow",
+    title: "ReflectionDiary",
+    titleRu: "Дневник рефлексии",
+    tag: "SisFlow",
+    level: 2,
+    description: "Ежедневный самоотчёт по промптам. Самонаблюдение + нормализация стыда.",
+    component: ReflectionDiary,
+    standalone: true,
+    sample: {
+      id: "reflection-diary-demo",
+      title: "Дневник рефлексии",
+      instruction: "Ответь на вопросы сегодняшнего дня. Ответы сохраняются только у тебя.",
+      min_words: 20,
+      prompts: [
+        { id: "r01", text: "Что сегодня было сложнее всего?", placeholder: "Опиши момент и свои чувства...", mood_options: ["спокойствие", "тревога", "стыд", "радость", "усталость"] },
+        { id: "r02", text: "В какой момент я почувствовала себя женственной?", placeholder: "Конкретная ситуация, тело, реакция...", mood_options: ["спокойствие", "тревога", "стыд", "радость", "усталость"] },
+        { id: "r03", text: "Какой мужской паттерн я поймала сегодня?", placeholder: "Слово, жест, реакция...", mood_options: ["спокойствие", "тревога", "стыд", "радость", "усталость"] }
+      ]
     }
   }
 
