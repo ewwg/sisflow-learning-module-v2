@@ -1,35 +1,65 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useCallback, useMemo } from "react";
 import { Link } from "react-router-dom";
+import { apiFetch } from "../lib/api";
+import { useFetch } from "../lib/useFetch";
+import LoadingState from "../components/LoadingState";
+import ErrorState from "../components/ErrorState";
 import "./progress.css";
 
 const number = (value) => Number.isFinite(Number(value)) ? Number(value) : 0;
 const date = (value) => value ? new Date(value).toLocaleString("ru-RU") : "—";
 
 export default function ProgressScreen() {
-    const [report, setReport] = useState(null);
-    const [catalog, setCatalog] = useState([]);
-    const [loading, setLoading] = useState(true);
-    const [error, setError] = useState("");
+    const fetchProgress = useCallback(async (signal) => {
+        // Отчёт обязателен: его ошибка должна отображаться пользователю.
+        const report = await apiFetch("/api/v1/progress/overview", { signal });
 
-    useEffect(() => {
-        let cancelled = false;
-        Promise.all([
-            fetch("/api/v1/progress/overview").then((r) => { if (!r.ok) throw new Error(`Отчёт прогресса: HTTP ${r.status}`); return r.json(); }),
-            fetch("/api/v1/courses").then((r) => r.ok ? r.json() : { courses: [] }).catch(() => ({ courses: [] })),
-        ])
-            .then(([data, courses]) => {
-                if (cancelled) return;
-                setReport(data);
-                setCatalog(courses.courses || []);
-            })
-            .catch((err) => { if (!cancelled) setError(err.message || "Не удалось загрузить прогресс"); })
-            .finally(() => { if (!cancelled) setLoading(false); });
-        return () => { cancelled = true; };
+        // Каталог вспомогательный: при его недоступности используем ID курсов.
+        let catalog = [];
+        try {
+            const courses = await apiFetch("/api/v1/courses", { signal });
+            catalog = Array.isArray(courses?.courses) ? courses.courses : [];
+        } catch (err) {
+            if (signal.aborted || err?.name === "AbortError") throw err;
+        }
+
+        return { report, catalog };
     }, []);
 
-    const courseNames = useMemo(() => Object.fromEntries(catalog.map((course) => [course.id || course.courseId, course.title || course.name || course.id])), [catalog]);
-    if (loading) return <div className="progress__loading">Загрузка прогресса…</div>;
-    if (error) return <div className="progress"><div className="progress__error">{error}<button type="button" onClick={() => window.location.reload()}>Повторить</button></div></div>;
+    const {
+        data,
+        loading,
+        error,
+        refetch,
+    } = useFetch(fetchProgress, { initialData: null });
+
+    const report = data?.report ?? null;
+    const catalog = data?.catalog ?? [];
+
+    const courseNames = useMemo(
+        () => Object.fromEntries(
+            catalog.map((course) => [
+                course.id || course.courseId,
+                course.title || course.name || course.id,
+            ])
+        ),
+        [catalog]
+    );
+
+    if (loading) {
+        return <LoadingState message="Загрузка прогресса…" />;
+    }
+
+    if (error) {
+        return (
+            <ErrorState
+                title="Не удалось загрузить прогресс"
+                message={error.message || "Попробуйте повторить загрузку."}
+                onRetry={refetch}
+            />
+        );
+    }
+
 
     const s = report?.summary || {};
     const accuracy = number(s.accuracy);

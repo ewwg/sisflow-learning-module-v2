@@ -37,13 +37,28 @@ import AffirmationLoop from "./flow/AffirmationLoop";
 import DailyQuestDashboard from "./flow/DailyQuestDashboard";
 import ReflectionDiary from "./flow/ReflectionDiary";
 
+// ── SISFLOW Sprint 1 (P0): трекер настроения, дневник, достижения ──────────
+import MoodTracker from "./flow/MoodTracker";
+import JournalComponent from "./flow/JournalComponent";
+import AchievementSystem from "./flow/AchievementSystem";
+
+// ── SISFLOW Sprint 2-3 (P1/P2): аудио, зеркало, поза, рутина, канал, гипноз, детектор ─
+import AudioTrainer from "./flow/AudioTrainer";
+import MirrorMode from "./flow/MirrorMode";
+import PoseAnalyzer from "./flow/PoseAnalyzer";
+import RoutineScheduler from "./flow/RoutineScheduler";
+import CoachChannel from "./flow/CoachChannel";
+import HypnosisPlayer from "./flow/HypnosisPlayer";
+import RegressionDetector from "./flow/RegressionDetector";
+import VoiceLibrary from "./flow/VoiceLibrary";
+
 
 
 export const CATEGORIES = [
-  { id: "all", label: "Все", count: 25 },
+  { id: "all", label: "Все", count: 36 },
   { id: "photo", label: "По фото", count: 17 },
   { id: "text", label: "Текстовые", count: 7 },
-  { id: "flow", label: "SisFlow", count: 4 },
+  { id: "flow", label: "SisFlow", count: 15 },
 ];
 
 export const EXERCISES = [
@@ -490,9 +505,331 @@ export const EXERCISES = [
         { id: "r03", text: "Какой мужской паттерн я поймала сегодня?", placeholder: "Слово, жест, реакция...", mood_options: ["спокойствие", "тревога", "стыд", "радость", "усталость"] }
       ]
     }
+  },
+
+  {
+    // ── Трекер настроения (FLOW-C1, Sprint 1 P0) ──────────────────────────
+    // Быстрый ежедневный чек-ин: шкала + эмоция + контекст.
+    // standalone: true — Practice.jsx запустит его напрямую через sample.
+    slug: "mood-tracker",
+    format: "mood_tracker",
+    category: "flow",
+    title: "MoodTracker",
+    titleRu: "Трекер настроения",
+    tag: "SisFlow",
+    level: 1,
+    description: "3 вопроса в день: шкала, ведущая эмоция, контекст. Строит тренд для RegressionDetector.",
+    component: MoodTracker,
+    standalone: true,
+    sample: {
+      id: "mood-tracker-demo",
+      title: "Трекер настроения",
+      instruction: "Три коротких вопроса. Это не терапия, это самонаблюдение.",
+      mood_scale: 5,
+      emotions: ["спокойствие", "тревога", "стыд", "радость", "усталость", "нежность"],
+      require_context: true
+    }
+  },
+
+  {
+    // ── Структурированный дневник (FLOW-B1, Sprint 1 P0) ─────────────────
+    // Длинная рефлексия с промптами, шкалой важности и тегами. Хранит историю.
+    // standalone: true — Practice.jsx запустит его напрямую через sample.
+    slug: "journal",
+    format: "journal",
+    category: "flow",
+    title: "JournalComponent",
+    titleRu: "Структурированный дневник",
+    tag: "SisFlow",
+    level: 2,
+    description: "Разбор события: промпты → шкала важности → теги. История записей у пользователя.",
+    component: JournalComponent,
+    standalone: true,
+    sample: {
+      id: "journal-demo",
+      title: "Структурированный дневник",
+      instruction: "Запиши событие и разбери его. Записи остаются у тебя.",
+      min_words: 30,
+      importance_scale: 5,
+      suggested_tags: ["тело", "голос", "общение", "одежда", "стыд", "радость"],
+      prompts: [
+        { id: "j01", text: "Опиши событие, которое сегодня тебя зацепило.", placeholder: "Что произошло, где, с кем, что ты сделала?" },
+        { id: "j02", text: "Что ты почувствовала в теле?", placeholder: "Плечи, челюсть, дыхание, живот..." }
+      ]
+    }
+  },
+
+  {
+    // ── Система достижений (FLOW-D1, Sprint 1 P0) ────────────────────────
+    // Бейджи, уровни, XP. Читает прогресс из localStorage других модулей.
+    // standalone: true — Practice.jsx запустит его напрямую через sample.
+    slug: "achievements",
+    format: "achievement_system",
+    category: "flow",
+    title: "AchievementSystem",
+    titleRu: "Достижения",
+    tag: "SisFlow",
+    level: 1,
+    description: "Бейджи за регулярную практику. Открываются автоматически из твоих локальных записей.",
+    component: AchievementSystem,
+    standalone: true,
+    sample: {
+      id: "achievements-demo",
+      title: "Достижения",
+      instruction: "Бейджи за регулярную практику. Открываются автоматически.",
+      xp_per_badge: 50,
+      level_step: 100
+    }
+  },
+
+  {
+    // ── Вокальный тренажёр (FLOW-E1, Sprint 2 P1) ─────────────────────────
+    // Pitch-детекция через Web Audio API, целевой женский F0 165-255 Hz.
+    slug: "audio-trainer",
+    format: "audio_trainer",
+    category: "flow",
+    title: "AudioTrainer",
+    titleRu: "Вокальный тренажёр",
+    tag: "SisFlow",
+    level: 2,
+    description: "Запись с микрофона, детекция F0 автокорреляцией, оценка каденции и громкости. Цель — розовый диапазон.",
+    component: AudioTrainer,
+    standalone: true,
+    sample: {
+      id: "audio-trainer-demo",
+      title: "Вокальный тренажёр",
+      instruction: "Говори фразы вслух. Цель — удержать высоту голоса в розовом диапазоне.",
+      target_pitch_min: 165,
+      target_pitch_max: 255,
+      reference_pitch: 210,       // эталон для кнопки «послушать цель» (Hz)
+      phrase: "Я разрешаю себе быть мягкой.",
+      warmup_seconds: 6,           // пауза-разминка перед основной фразой
+      help_url: "https://www.reneeyoxon.com/blog/trans-voice-training-every-day-what-daily-practice-actually-looks-like",
+      session_seconds: 30
+    }
+  },
+
+  {
+    // ── Зеркальный режим (FLOW-F1, Sprint 2 P1) ──────────────────────────
+    // Webcam + серия заданий-взглядов. Без ML — самонаблюдение через зеркало.
+    slug: "mirror-mode",
+    format: "mirror_mode",
+    category: "flow",
+    title: "MirrorMode",
+    titleRu: "Зеркальный режим",
+    tag: "SisFlow",
+    level: 1,
+    description: "Камера + серия заданий (взгляд в глаза, улыбка, плечи). Учит замечать реакцию на своё отражение.",
+    component: MirrorMode,
+    standalone: true,
+    sample: {
+      id: "mirror-mode-demo",
+      title: "Зеркальный режим",
+      instruction: "Включи камеру и пройди серию заданий-взглядов.",
+      task_seconds: 12,
+      tasks: [
+        { id: "m01", text: "Посмотри себе в глаза. Не отводи взгляд.", hint: "Если страшно — это нормально. Просто смотри." },
+        { id: "m02", text: "Медленно улыбнись себе.", hint: "Не натянуто. Как будто встретила подругу." },
+        { id: "m03", text: "Опусти плечи вниз и назад.", hint: "Почувствуй, как уходит напряжение." },
+        { id: "m04", text: "Скажи вслух: «Я рада тебя видеть».", hint: "Глядя в свои глаза." }
+      ]
+    }
+  },
+
+  {
+    // ── Анализатор позы (FLOW-G1, Sprint 2 P1) ───────────────────────────
+    // Computer vision без ML: центроид яркости верхней трети → положение головы,
+    // наклон по разнице половин, стабильность, motion-энергия.
+    slug: "pose-analyzer",
+    format: "pose_analyzer",
+    category: "flow",
+    title: "PoseAnalyzer",
+    titleRu: "Анализатор позы",
+    tag: "SisFlow",
+    level: 2,
+    description: "Анализ позы через webcam без ML-моделей: положение головы, наклон, стабильность, движение.",
+    component: PoseAnalyzer,
+    standalone: true,
+    sample: {
+      id: "pose-analyzer-demo",
+      title: "Анализатор позы",
+      instruction: "Встань перед камерой. Анализатор оценит положение головы, наклон и стабильность.",
+      session_seconds: 30,
+      tilt_warn_deg: 8
+    }
+  },
+
+  {
+    // ── Планировщик рутины (FLOW-H1, Sprint 2 P1) ────────────────────────
+    // Cron-like расписание практик + отметка выполнения + уведомления.
+    slug: "routine-scheduler",
+    format: "routine_scheduler",
+    category: "flow",
+    title: "RoutineScheduler",
+    titleRu: "Планировщик рутины",
+    tag: "SisFlow",
+    level: 1,
+    description: "Составь расписание практик по дням и времени. Уведомления, streak, контроль пропусков.",
+    component: RoutineScheduler,
+    standalone: true,
+    sample: {
+      id: "routine-scheduler-demo",
+      title: "Планировщик рутины",
+      instruction: "Составь расписание практик и отмечай выполнения.",
+      default_routines: [
+        { id: "r1", label: "Аффирмации", module: "/flow/affirmations", days: [1, 2, 3, 4, 5], time: "08:30" },
+        { id: "r2", label: "Трекер настроения", module: "/flow/mood", days: [0, 1, 2, 3, 4, 5, 6], time: "21:00" }
+      ]
+    }
+  },
+
+  {
+    // ── Coach-канал (FLOW-I1, Sprint 3 P2) ───────────────────────────────
+    // Guided-плейлисты: аудио-файлы или TTS из текста. Прогресс прослушивания.
+    slug: "coach-channel",
+    format: "coach_channel",
+    category: "flow",
+    title: "CoachChannel",
+    titleRu: "Coach-канал",
+    tag: "SisFlow",
+    level: 1,
+    description: "Guided-аудио: плейлисты сессий. Каждый трек — реальный mp3 или синтез речи из текста.",
+    component: CoachChannel,
+    standalone: true,
+    sample: {
+      id: "coach-channel-demo",
+      title: "Coach-канал",
+      instruction: "Ведущая проговаривает практики. Слушай в наушниках."
+    }
+  },
+
+  {
+    // ── Гипно-индукция (FLOW-J1, Sprint 3 P2) ───────────────────────────
+    // Спираль + бинауральный ритм (Web Audio) + таймер по фазам. С экраном согласия.
+    slug: "hypnosis-player",
+    format: "hypnosis_player",
+    category: "flow",
+    title: "HypnosisPlayer",
+    titleRu: "Гипно-индукция",
+    tag: "SisFlow",
+    level: 3,
+    description: "Гипно-индукция: вращающаяся спираль + бинауральный ритм + фазы. Только осознанно, с согласием.",
+    component: HypnosisPlayer,
+    standalone: true,
+    sample: {
+      id: "hypnosis-player-demo",
+      title: "Гипно-индукция",
+      instruction: "Сядь удобно, надень наушники, смотри в центр спирали.",
+      base_freq: 200,
+      beat_freq: 6,
+      spiral_rpm: 6,
+      phases: [
+        { id: "induction", label: "Индукция", seconds: 60 },
+        { id: "deepen", label: "Углубление", seconds: 120 },
+        { id: "stable", label: "Стабилизация", seconds: 180 },
+        { id: "exit", label: "Выход", seconds: 60 }
+      ]
+    }
+  },
+
+  {
+    // ── Библиотека голосов (FLOW-L1, Sprint 4) ────────────────────────────
+    // Каталог женских звуков: слушай и копируй. Связка с AudioTrainer как эталон.
+    slug: "voice-library",
+    format: "voice_library",
+    category: "flow",
+    title: "VoiceLibrary",
+    titleRu: "Библиотека голосов",
+    tag: "SisFlow",
+    level: 1,
+    description: "Женские образцы: гласные, фразы, вокализации, интонации. Слушай, копируй, ставь как эталон для вокального тренажёра.",
+    component: VoiceLibrary,
+    standalone: true,
+    sample: {
+      id: "voice-library-demo",
+      title: "Библиотека голосов",
+      instruction: "Слушай женские образцы и копируй их. Выбранный звук можно поставить как эталон в вокальном тренажёре.",
+      categories: [
+        {
+          id: "vowels",
+          label: "Гласные и слоги",
+          tag: "base",
+          sounds: [
+            { id: "v01", label: "«а» — мягкое", src_type: "tts", tts: "а-а-а", f0_target: 210, duration_s: 3 },
+            { id: "v02", label: "«ми-мя» — ласково", src_type: "tts", tts: "ми-мя-мя", f0_target: 220, duration_s: 4 },
+            { id: "v03", label: "«м-м-м» — тёплое", src_type: "tts", tts: "м-м-м", f0_target: 200, duration_s: 3 }
+          ]
+        },
+        {
+          id: "phrases",
+          label: "Слова и фразы",
+          tag: "speech",
+          sounds: [
+            { id: "p01", label: "Привет", src_type: "tts", tts: "Привет", f0_target: 200, speaker: "девушка", emotion: "нейтрально" },
+            { id: "p02", label: "Правда?", src_type: "tts", tts: "Правда?", f0_target: 220, speaker: "девушка", emotion: "удивление" },
+            { id: "p03", label: "Я разрешаю себе быть мягкой", src_type: "tts", tts: "Я разрешаю себе быть мягкой", f0_target: 210, speaker: "девушка", emotion: "спокойствие" }
+          ]
+        },
+        {
+          id: "vocs",
+          label: "Эмоциональные вокализации",
+          tag: "emotion",
+          sounds: [
+            { id: "e01", label: "Стоны — короткая дорожка", src_type: "recorded", audio_url: "/voices/female/moan_15s.mp3", f0_target: 230, emotion: "удовольствие", adult: true },
+            { id: "e02", label: "Удовольствие — длинная", src_type: "recorded", audio_url: "/voices/female/moan_long.mp3", f0_target: 220, emotion: "удовольствие", adult: true },
+            { id: "e03", label: "Короткий cue-стон", src_type: "recorded", audio_url: "/voices/female/moan_cue_1s.mp3", f0_target: 240, emotion: "удовольствие", adult: true }
+          ]
+        },
+        {
+          id: "oral",
+          label: "Оральные звуки (18+)",
+          tag: "oral",
+          sounds: [
+            { id: "o01", label: "Минет — 32 секунды", src_type: "recorded", audio_url: "/voices/female/suck_32s.mp3", f0_target: 0, emotion: "орально", adult: true },
+            { id: "o02", label: "Сосание — длинная дорожка", src_type: "recorded", audio_url: "/voices/female/suck_long.mp3", f0_target: 0, emotion: "орально", adult: true }
+          ]
+        },
+        {
+          id: "foley",
+          label: "Фоли: ремень, замок, ширинка",
+          tag: "foley",
+          sounds: [
+            { id: "f01", label: "Ремень-пряжка — полный", src_type: "recorded", audio_url: "/voices/foley/belt_buckle.wav", f0_target: 0, emotion: "триггер" },
+            { id: "f02", label: "Ремень — удар 1.2 с", src_type: "recorded", audio_url: "/voices/foley/belt_buckle_hit.wav", f0_target: 0, emotion: "триггер" },
+            { id: "f03", label: "Щелчок пряжки", src_type: "recorded", audio_url: "/voices/foley/buckle_click.mp3", f0_target: 0, emotion: "триггер" }
+          ]
+        },
+        {
+          id: "scenes",
+          label: "Контекстные сцены (18+)",
+          tag: "scene",
+          sounds: [
+            { id: "s01", label: "Акцент (18+)", src_type: "recorded", audio_url: "/voices/female/accent_18plus.mp3", f0_target: 0, context: "интим", adult: true }
+          ]
+        }
+      ],
+      allow_upload: true,
+      upload_categories: ["user"]
+    }
+  },
+
+  {
+    // ── Детектор откатов (FLOW-K1, Sprint 3 P2) ──────────────────────────
+    // Агрегирует данные всех модулей из localStorage, ищет 6 паттернов регрессии.
+    slug: "regression-detector",
+    format: "regression_detector",
+    category: "flow",
+    title: "RegressionDetector",
+    titleRu: "Детектор откатов",
+    tag: "SisFlow",
+    level: 2,
+    description: "Анализирует локальные данные практики и подсвечивает паттерны регрессии с рекомендациями.",
+    component: RegressionDetector,
+    standalone: true,
+    sample: {
+      id: "regression-detector-demo",
+      title: "Детектор откатов",
+      instruction: "Анализирует твои локальные данные и подсвечивает паттерны регрессии."
+    }
   }
-
-
-
-
 ];

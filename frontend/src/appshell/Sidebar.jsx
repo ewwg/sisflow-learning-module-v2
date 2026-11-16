@@ -1,7 +1,14 @@
-import React, { useEffect, useState } from "react";
+import React, { useCallback } from "react";
+import { apiFetch } from "../lib/api";
 
+
+import { useFetch } from "../lib/useFetch";
 import Icon from "./Icon";
 import { NavLink, Link, useLocation } from "react-router-dom";
+
+
+
+
 
 const NAV_ITEMS = [
     { to: "/lessons", label: "Lessons", icon: "book" },
@@ -18,6 +25,16 @@ const SISFLOW_ITEMS = [
     { to: "/flow/quests", label: "Дневные квесты", icon: "sparkle" },
     { to: "/flow/affirmations", label: "Аффирмации", icon: "sparkle" },
     { to: "/flow/diary", label: "Дневник рефлексии", icon: "book" },
+    { to: "/flow/mood", label: "Трекер настроения", icon: "sparkle" },
+    { to: "/flow/journal", label: "Дневник", icon: "book" },
+    { to: "/flow/achievements", label: "Достижения", icon: "sparkle" },
+    { to: "/flow/audio", label: "Вокальный тренажёр", icon: "sparkle" },
+    { to: "/flow/mirror", label: "Зеркальный режим", icon: "sparkle" },
+    { to: "/flow/pose", label: "Анализатор позы", icon: "sparkle" },
+    { to: "/flow/routine", label: "Планировщик рутины", icon: "book" },
+    { to: "/flow/coach", label: "Coach-канал", icon: "sparkle" },
+    { to: "/flow/hypnosis", label: "Гипно-сессия", icon: "sparkle" },
+    { to: "/flow/regression", label: "Детектор откатов", icon: "chart" },
 ];
 
 export default function Sidebar() {
@@ -109,31 +126,23 @@ function DefaultSidebar() {
         </aside>
     );
 }
-
 function CourseTreeSidebar({ courseID }) {
-    const [tree, setTree] = useState(null);
-    const [loading, setLoading] = useState(true);
+    const fetchTree = useCallback(
+        (signal) => apiFetch(
+            `/api/v1/course-tree/${encodeURIComponent(courseID)}`,
+            { signal }
+        ),
+        [courseID]
+    );
 
-    useEffect(() => {
-        let cancelled = false;
-        setLoading(true);
+    const {
+        data: tree,
+        loading,
+        error,
+        refetch,
+    } = useFetch(fetchTree, { initialData: null });
 
-        fetch(`/api/v1/course-tree/${encodeURIComponent(courseID)}`)
-            .then((r) => (r.ok ? r.json() : Promise.reject(r.status)))
-            .then((data) => {
-                if (!cancelled) setTree(data);
-            })
-            .catch(() => {
-                if (!cancelled) setTree(null);
-            })
-            .finally(() => {
-                if (!cancelled) setLoading(false);
-            });
-
-        return () => {
-            cancelled = true;
-        };
-    }, [courseID]);
+    const units = Array.isArray(tree?.units) ? tree.units : [];
 
     return (
         <aside className="app__sidebar app__sidebar--tree">
@@ -145,18 +154,33 @@ function CourseTreeSidebar({ courseID }) {
                 <span className="app__nav-label">Все курсы</span>
             </NavLink>
 
-            {loading && <div className="app__tree-loading">Загрузка…</div>}
-
-            {!loading && tree && (
-                <>
-                    <div className="app__tree-title">{tree.title}</div>
-<TreeSection label="Теория" units={tree.units.filter(u => u.type !== "exercise")} courseID={courseID} />
-<TreeSection label="Упражнения" units={tree.units.filter(u => u.type === "exercise")} courseID={courseID} />
-                </>
+            {loading && (
+                <div className="app__tree-loading">Загрузка…</div>
             )}
 
-            {!loading && !tree && (
-                <div className="app__tree-loading">Не удалось загрузить</div>
+            {!loading && error && (
+                <div className="app__tree-loading">
+                    <div>Не удалось загрузить дерево курса</div>
+                    <button type="button" onClick={refetch}>
+                        Повторить
+                    </button>
+                </div>
+            )}
+
+            {!loading && !error && tree && (
+                <>
+                    <div className="app__tree-title">{tree.title}</div>
+                    <TreeSection
+                        label="Теория"
+                        units={units.filter((u) => u.type !== "exercise")}
+                        courseID={courseID}
+                    />
+                    <TreeSection
+                        label="Упражнения"
+                        units={units.filter((u) => u.type === "exercise")}
+                        courseID={courseID}
+                    />
+                </>
             )}
         </aside>
     );

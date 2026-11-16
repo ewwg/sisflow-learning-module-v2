@@ -2,6 +2,8 @@ import React, { useEffect, useRef, useState } from "react";
 import { CATEGORIES, EXERCISES } from "../exercices/registry";
 import { SlotPhotoProvider, goldenRuleResolver } from "../exercices/photo/photoSlotContext";
 import { trackActivityEvent } from "../lib/telemetry";
+import { useProfile } from "../lib/useProfile";
+import ErrorBoundary from "../appshell/ErrorBoundary";
 import "./practice.css";
 
 // Наши новые (F1-F6)
@@ -43,6 +45,20 @@ import AffirmationLoop from "../exercices/flow/AffirmationLoop";
 import DailyQuestDashboard from "../exercices/flow/DailyQuestDashboard";
 import ReflectionDiary from "../exercices/flow/ReflectionDiary";
 
+// SisFlow Sprint 1 (P0): трекер настроения, дневник, достижения
+import MoodTracker from "../exercices/flow/MoodTracker";
+import JournalComponent from "../exercices/flow/JournalComponent";
+import AchievementSystem from "../exercices/flow/AchievementSystem";
+
+// SisFlow Sprint 2-3 (P1/P2): аудио, зеркало, поза, рутина, канал, гипноз, детектор
+import AudioTrainer from "../exercices/flow/AudioTrainer";
+import MirrorMode from "../exercices/flow/MirrorMode";
+import PoseAnalyzer from "../exercices/flow/PoseAnalyzer";
+import RoutineScheduler from "../exercices/flow/RoutineScheduler";
+import CoachChannel from "../exercices/flow/CoachChannel";
+import HypnosisPlayer from "../exercices/flow/HypnosisPlayer";
+import RegressionDetector from "../exercices/flow/RegressionDetector";
+
 const PhotoComponents = {
   // Новые F1-F6
   photo_single_choice: PhotoSingleChoice,
@@ -81,6 +97,16 @@ const PhotoComponents = {
   affirmation_loop: AffirmationLoop,
   daily_quest_dashboard: DailyQuestDashboard,
   reflection_diary: ReflectionDiary,
+  mood_tracker: MoodTracker,
+  journal: JournalComponent,
+  achievement_system: AchievementSystem,
+  audio_trainer: AudioTrainer,
+  mirror_mode: MirrorMode,
+  pose_analyzer: PoseAnalyzer,
+  routine_scheduler: RoutineScheduler,
+  coach_channel: CoachChannel,
+  hypnosis_player: HypnosisPlayer,
+  regression_detector: RegressionDetector,
 };
 
 export default function Practice() {
@@ -130,6 +156,35 @@ export default function Practice() {
     ]).then(([photosData, practiceData]) => {
       setPhotos(photosData.photos || []);
       setTopics(practiceData.topics || []);
+
+      const requestedSlug = new URLSearchParams(
+        window.location.search
+      ).get("slug");
+
+      const requestedExercise = requestedSlug
+        ? EXERCISES.find((item) => item.slug === requestedSlug)
+        : null;
+
+      if (requestedExercise) {
+        setSelectedExercise(requestedExercise);
+
+        if (requestedExercise.standalone && requestedExercise.sample) {
+          setActiveTopic({
+            id: `${requestedExercise.slug}-standalone`,
+            title: requestedExercise.titleRu,
+            description: requestedExercise.description,
+            slots: {},
+            exercises: [{
+              id: `${requestedExercise.slug}-sample`,
+              format: requestedExercise.format,
+              content: requestedExercise.sample,
+            }],
+          });
+        } else {
+          setActiveTopic(null);
+        }
+      }
+
       setLoading(false);
     }).catch((e) => {
       console.error(e);
@@ -238,9 +293,14 @@ export default function Practice() {
 function PracticePlayer({ exerciseType, topic, photos, onBack }) {
   // 1. Берем ВСЕ упражнения этого формата для выбранной темы
   const matchingExercises = topic.exercises.filter((ex) => ex.format === exerciseType);
-  
+
   const [currentIndex, setCurrentIndex] = useState(0);
   const [finished, setFinished] = useState(false);
+
+  // Профиль пользователя из localStorage (раньше был захардкожен как mockProfile).
+  // CinematicCaptionQuiz читает profile.analysis_instead_of_feeling и
+  // profile.regression_flag; любой модуль может звать updateProfile.
+  const { profile } = useProfile();
 
   if (matchingExercises.length === 0) {
     return <div className="practice__error">Для этого упражнения нет готовых заданий в теме.</div>;
@@ -272,15 +332,6 @@ function PracticePlayer({ exerciseType, topic, photos, onBack }) {
     } else {
       setFinished(true);
     }
-  };
-
-  // Тестовый психологический профиль для адаптации CinematicCaptionQuiz
-  // (В будущем его можно брать из контекста пользователя)
-  const mockProfile = {
-    analysis_instead_of_feeling: 4, // > 3 включит режим whisper_dark (тёмный шёпот)
-    somatic_response_ratio: 0.6,
-    regression_flag: false,
-    envy_triggers: 1
   };
 
   // Экран завершения серии упражнений
@@ -316,12 +367,17 @@ function PracticePlayer({ exerciseType, topic, photos, onBack }) {
 
         {/* Карточка с упражнением */}
         <div className="learning-card">
-          <Component 
-            exercise={exercise} 
-            onComplete={handleNext} 
-            profile={mockProfile} // Передаем профиль для адаптивности
-            key={currentWrapper.id} // Ключ нужен, чтобы React сбрасывал состояние при переходе
-          />
+          <ErrorBoundary
+            onSkip={handleNext}
+            resetKey={currentWrapper.id}
+          >
+            <Component
+              exercise={exercise}
+              onComplete={handleNext}
+              profile={profile}
+              key={currentWrapper.id} // Ключ нужен, чтобы React сбрасывал состояние при переходе
+            />
+          </ErrorBoundary>
         </div>
       </div>
     </SlotPhotoProvider>

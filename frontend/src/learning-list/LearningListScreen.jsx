@@ -1,20 +1,41 @@
-import React, { useEffect, useState } from "react";
+import { useCallback } from "react";
 import { Link } from "react-router-dom";
+
+import { apiFetch } from "../lib/api";
+import { useFetch } from "../lib/useFetch";
+import LoadingState from "../components/LoadingState";
+import ErrorState from "../components/ErrorState";
+
 import "./learning-list.css";
 
 export default function LearningListScreen() {
-    const [courses, setCourses] = useState([]);
-    const [loading, setLoading] = useState(true);
+    const loadCourses = useCallback(
+        (signal) => apiFetch("/api/v1/courses", { signal }),
+        []
+    );
 
-    useEffect(() => {
-        fetch("/api/v1/courses")
-            .then((r) => r.json())
-            .then((d) => setCourses(d.courses || []))
-            .catch(() => setCourses([]))
-            .finally(() => setLoading(false));
-    }, []);
+    const {
+        data,
+        loading,
+        error,
+        refetch,
+    } = useFetch(loadCourses);
 
-    if (loading) return <div className="learning-list__loading">Загрузка…</div>;
+    const courses = Array.isArray(data?.courses) ? data.courses : [];
+
+    if (loading) {
+        return <LoadingState message="Загружаем курсы…" />;
+    }
+
+    if (error) {
+        return (
+            <ErrorState
+                title="Не удалось загрузить курсы"
+                message={error.message || "Проверьте подключение к серверу."}
+                onRetry={refetch}
+            />
+        );
+    }
 
     return (
         <div className="learning-list">
@@ -28,15 +49,22 @@ export default function LearningListScreen() {
             <div className="learning-list__grid">
                 {courses.map((c) => {
                     const id = c.id || c.courseId;
-                    const lastUnit = localStorage.getItem(`sisflow_last_unit_${id}`);
+                    const lastUnit = localStorage.getItem(
+                        `sisflow_last_unit_${id}`
+                    );
+
                     return (
                         <div key={id} className="learning-list__card">
                             <h3 className="learning-list__card-title">
                                 {c.title || id}
                             </h3>
+
                             {c.description && (
-                                <p className="learning-list__card-desc">{c.description}</p>
+                                <p className="learning-list__card-desc">
+                                    {c.description}
+                                </p>
                             )}
+
                             <Link
                                 to={`/learning/${id}`}
                                 className="learning-list__card-btn"
@@ -49,7 +77,9 @@ export default function LearningListScreen() {
             </div>
 
             {courses.length === 0 && (
-                <div className="learning-list__empty">Курсов пока нет</div>
+                <div className="learning-list__empty">
+                    Курсов пока нет
+                </div>
             )}
         </div>
     );

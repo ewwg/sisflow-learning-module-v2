@@ -1,33 +1,56 @@
-import React, { useEffect, useState } from "react";
+import React, { useCallback } from "react";
 import { Link } from "react-router-dom";
+import { apiFetch } from "../lib/api";
+import { useFetch } from "../lib/useFetch";
+import LoadingState from "../components/LoadingState";
+import ErrorState from "../components/ErrorState";
 import "./lessons.css";
 
 export default function LessonsScreen() {
-    const [courses, setCourses] = useState(null);
-    const [loading, setLoading] = useState(true);
-    const [error, setError] = useState(null);
+    const fetchCourses = useCallback(async (signal) => {
+        let data;
 
-    useEffect(() => {
-        let cancelled = false;
-        setLoading(true);
-        setError(null);
+        try {
+            data = await apiFetch("/api/v1/courses", { signal });
+        } catch (err) {
+            // Отмена запроса не должна запускать резервную загрузку.
+            if (signal.aborted || err?.name === "AbortError") throw err;
 
-        loadCourses()
-            .then((list) => {
-                if (!cancelled) setCourses(list);
-            })
-            .catch((err) => {
-                if (!cancelled) setError(err.message || "Не удалось загрузить курсы");
-            })
-            .finally(() => {
-                if (!cancelled) setLoading(false);
-            });
+            data = await apiFetch("/courses.index.json", { signal });
+        }
 
-        return () => { cancelled = true; };
+        const items = normalizeCatalog(data);
+
+        // Если в ответе каталога нет title — обогащаем через course-tree.
+        const needEnrich = items.some((c) => !c.title || c.title === c.id);
+        if (!needEnrich) return items;
+
+        return Promise.all(items.map(async (course) => {
+            if (course.title && course.title !== course.id) return course;
+
+            const meta = await fetchCourseTreeMeta(course.id, signal);
+            return { ...course, ...meta };
+        }));
     }, []);
 
-    if (loading) return <div className="lessons__loading">Загрузка…</div>;
-    if (error)   return <div className="lessons__error">{error}</div>;
+    const {
+        data: courses,
+        loading,
+        error,
+        refetch,
+    } = useFetch(fetchCourses, { initialData: null });
+
+    if (loading) return <LoadingState message="Загрузка курсов…" />;
+
+    if (error) {
+        return (
+            <ErrorState
+                title="Не удалось загрузить курсы"
+                message={error.message || "Попробуйте повторить загрузку."}
+                onRetry={refetch}
+            />
+        );
+    }
 
     const list = courses ?? [];
     if (list.length === 0) {
@@ -52,6 +75,8 @@ export default function LessonsScreen() {
         </div>
     );
 }
+
+
 
 function LessonCard({ course, index }) {
     const status = course.status ?? "available";
@@ -171,13 +196,14 @@ function normalizeCatalog(data) {
     return raw.filter((c) => c.id && c.status !== "inactive");
 }
 
-// ─── Обогащение через course-tree ───────────────────
 
-async function fetchCourseTreeMeta(id) {
+async function fetchCourseTreeMeta(id, signal) {
     try {
-        const tree = await fetchJSON(
-            `/api/v1/course-tree/${encodeURIComponent(id)}`
+        const tree = await apiFetch(
+            `/api/v1/course-tree/${encodeURIComponent(id)}`,
+            { signal }
         );
+
         const units = Array.isArray(tree.units) ? tree.units : [];
         const exercises = units.filter((u) => u.type === "exercise");
 
@@ -191,7 +217,11 @@ async function fetchCourseTreeMeta(id) {
             unitsCount: units.length,
             exerciseCount: exercises.length,
         };
-    } catch {
+    } catch (err) {
+        // Ошибки отдельных course-tree не должны ломать весь каталог,
+        // но отмена общего запроса должна корректно прерывать загрузку.
+        if (signal?.aborted || err?.name === "AbortError") throw err;
         return {};
     }
 }
+
