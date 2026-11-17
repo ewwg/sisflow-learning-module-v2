@@ -224,3 +224,142 @@ export function evaluateConceptClosure(input: ClosureInput): ClosureEvaluation {
 
   return { closed: blockers.length === 0, blockers };
 }
+
+
+export type ProgressionMode = "REINFORCE" | "ADVANCE" | "CHALLENGE";
+
+export interface ProgressionDecision {
+  readonly mode: ProgressionMode;
+  readonly current_level: number;
+  readonly target_level: number;
+  readonly allowed: boolean;
+  readonly reason?: "CHALLENGE_REQUIRES_STABILITY";
+}
+
+/**
+ * Calculates the next target from Evidence mastery. CHALLENGE is blocked until
+ * the current level is stable; it never silently degrades to ADVANCE.
+ */
+export function calculateProgressionTarget(
+  currentLevel: number,
+  mode: ProgressionMode,
+  stableAtCurrentLevel: boolean,
+): ProgressionDecision {
+  if (!Number.isInteger(currentLevel) || currentLevel < 0 || currentLevel > MAX_LEVEL) {
+    throw new RangeError("currentLevel must be an integer from 0 through 5");
+  }
+  switch (mode) {
+    case "REINFORCE":
+      return { mode, current_level: currentLevel, target_level: currentLevel, allowed: true };
+    case "ADVANCE":
+      return { mode, current_level: currentLevel, target_level: Math.min(currentLevel + 1, MAX_LEVEL), allowed: true };
+    case "CHALLENGE":
+      if (!stableAtCurrentLevel) {
+        return {
+          mode,
+          current_level: currentLevel,
+          target_level: Math.min(currentLevel + 2, MAX_LEVEL),
+          allowed: false,
+          reason: "CHALLENGE_REQUIRES_STABILITY",
+        };
+      }
+      return { mode, current_level: currentLevel, target_level: Math.min(currentLevel + 2, MAX_LEVEL), allowed: true };
+    default: {
+      const exhaustive: never = mode;
+      throw new Error(`unsupported progression mode: ${exhaustive}`);
+    }
+  }
+}
+
+export interface EvidenceLifecycleState<T extends MasteryObservation = MasteryObservation> {
+  readonly concept_id: string;
+  readonly evidence_id: string;
+  readonly status: "unverified" | "verified";
+  readonly level: number;
+  readonly observations: readonly T[];
+  readonly archived_observations: readonly T[];
+  readonly stability_observations: readonly T[];
+  readonly updated_at: string;
+}
+
+/** Creates a fresh Evidence state. New or changed Evidence starts unverified. */
+export function createEvidenceState<T extends MasteryObservation = MasteryObservation>(
+  conceptId: string,
+  evidenceId: string,
+  now: string,
+): EvidenceLifecycleState<T> {
+  if (!conceptId.trim() || !evidenceId.trim()) throw new Error("conceptId and evidenceId are required");
+  if (!Number.isFinite(Date.parse(now))) throw new Error("now must be a valid date-time");
+  return {
+    concept_id: conceptId,
+    evidence_id: evidenceId,
+    status: "unverified",
+    level: 0,
+    observations: [],
+    archived_observations: [],
+    stability_observations: [],
+    updated_at: now,
+  };
+}
+
+/**
+ * Applies an already accepted, valid observation. Invalid/rejected attempts
+ * must not be converted into this input and therefore cannot create evidence.
+ */
+export function applyEvidenceObservation<T extends MasteryObservation & { readonly success: boolean }>(
+  state: EvidenceLifecycleState<T>,
+  observation: T,
+  policy: SufficiencyPolicy,
+  stabilityWindowSize: number,
+): EvidenceLifecycleState<T> {
+  assertPolicy(policy);
+  if (!Number.isInteger(stabilityWindowSize) || stabilityWindowSize < 1) {
+    throw new RangeError("stabilityWindowSize must be a positive integer");
+  }
+  if (!Number.isInteger(observation.observed_level) || observation.observed_level < 0 || observation.observed_level > MAX_LEVEL) {
+    throw new RangeError("observed_level must be an integer from 0 through 5");
+  }
+  if (observation.success && observation.observed_level === 0) {
+    throw new Error("successful observation must have observed_level >= 1");
+  }
+  if (!observation.success && observation.observed_level !== 0) {
+    throw new Error("failed observation must have observed_level = 0");
+  }
+
+  const observations = chronological([...state.observations, observation]);
+  const stabilityObservations = appendIndependentObservation(
+    state.stability_observations,
+    observation,
+    stabilityWindowSize,
+  );
+  const level = calculateEvidenceLevel(observations, policy);
+  const verified = state.status === "verified" || isEvidenceSufficient(observations, policy, 1);
+  return {
+    ...state,
+    status: verified ? "verified" : "unverified",
+    level,
+    observations,
+    stability_observations: stabilityObservations,
+    updated_at: observation.created_at,
+  };
+}
+
+/**
+ * Reopening archives the previous active history and starts empty mastery and
+ * stability windows. Archived observations are never used in future scoring.
+ */
+export function reopenEvidenceState<T extends MasteryObservation>(
+  state: EvidenceLifecycleState<T>,
+  now: string,
+): EvidenceLifecycleState<T> {
+  if (!Number.isFinite(Date.parse(now))) throw new Error("now must be a valid date-time");
+  return {
+    ...state,
+    status: "unverified",
+    level: 0,
+    observations: [],
+    archived_observations: [...state.archived_observations, ...state.observations],
+    stability_observations: [],
+    updated_at: now,
+  };
+}

@@ -169,6 +169,9 @@ export const EvidenceStateSchema = z.object({
   status: EvidenceStatusSchema,
   level: LevelSchema,
   observations: z.array(EvidenceObservationSchema),
+  // Previous active observations are retained for audit but never participate
+  // in current mastery or stability calculations.
+  archived_observations: z.array(EvidenceObservationSchema).default([]),
   // Separate rolling window used only for stability. It contains independent
   // variants; mastery observations and stability observations serve different
   // policies and must not be conflated.

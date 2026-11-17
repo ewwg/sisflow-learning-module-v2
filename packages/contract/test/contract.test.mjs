@@ -55,5 +55,8 @@ test('evidence state stores a separate stability window with independent variant
   const observation = (id, variant_id, observed_level) => ({ id, concept_id: 'c1', evidence_id: 'e1', variant_id, attempt_id: `attempt-${id}`, target_level: 2, observed_level, success: observed_level > 0, created_at: '2026-11-17T10:00:00.000Z' });
   const base = { concept_id: 'c1', evidence_id: 'e1', status: 'verified', level: 2, observations: [observation('o1', 'v1', 2)], stability_observations: [observation('s1', 'v1', 2), observation('s2', 'v2', 2)], updated_at: '2026-11-17T10:00:00.000Z' };
   assert.equal(EvidenceStateSchema.safeParse(base).success, true);
+  const parsed = EvidenceStateSchema.parse(base);
+  assert.deepEqual(parsed.archived_observations, [], 'archive defaults to an empty list');
+  assert.equal(EvidenceStateSchema.safeParse({ ...base, archived_observations: [observation('old-1', 'old-v1', 2)] }).success, true);
   assert.equal(EvidenceStateSchema.safeParse({ ...base, stability_observations: [observation('s1', 'v1', 2), observation('s2', 'v1', 2)] }).success, false);
 });

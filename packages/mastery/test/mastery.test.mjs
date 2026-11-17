@@ -8,6 +8,10 @@ import {
   calculateEvidenceLevel,
   isEvidenceStable,
   isEvidenceSufficient,
+  calculateProgressionTarget,
+  createEvidenceState,
+  applyEvidenceObservation,
+  reopenEvidenceState,
 } from '../dist/index.js';
 
 const at = (id, variant_id, observed_level, minute) => ({
@@ -84,4 +88,82 @@ test('mastery update is a pure immutable state transition', () => {
   assert.equal(next.state.observations.length, 4);
   assert.equal(next.current_level, 2);
   assert.equal(next.level_changed, true);
+});
+
+
+test('progression modes use Evidence level and gate CHALLENGE on stability', () => {
+  assert.deepEqual(calculateProgressionTarget(2, 'REINFORCE', false), {
+    mode: 'REINFORCE', current_level: 2, target_level: 2, allowed: true,
+  });
+  assert.deepEqual(calculateProgressionTarget(2, 'ADVANCE', false), {
+    mode: 'ADVANCE', current_level: 2, target_level: 3, allowed: true,
+  });
+  assert.deepEqual(calculateProgressionTarget(2, 'CHALLENGE', false), {
+    mode: 'CHALLENGE', current_level: 2, target_level: 4, allowed: false,
+    reason: 'CHALLENGE_REQUIRES_STABILITY',
+  });
+  assert.equal(calculateProgressionTarget(2, 'CHALLENGE', true).target_level, 4);
+  assert.equal(calculateProgressionTarget(5, 'ADVANCE', true).target_level, 5);
+  assert.equal(calculateProgressionTarget(4, 'CHALLENGE', true).target_level, 5);
+  assert.equal(calculateProgressionTarget(0, 'REINFORCE', false).target_level, 0);
+  assert.throws(() => calculateProgressionTarget(6, 'ADVANCE', true), RangeError);
+});
+
+test('new Evidence becomes verified only after level-1 sufficiency', () => {
+  const initial = createEvidenceState('concept-a', 'evidence-a', at('seed', 'seed', 0, 0).created_at);
+  assert.equal(initial.status, 'unverified');
+  const first = { ...at('1', 'v1', 1, 1), success: true };
+  const second = { ...at('2', 'v2', 1, 2), success: true };
+  const third = { ...at('3', 'v3', 1, 3), success: true };
+  const afterOne = applyEvidenceObservation(initial, first, policy, 2);
+  assert.equal(afterOne.status, 'unverified');
+  const afterTwo = applyEvidenceObservation(afterOne, second, policy, 2);
+  assert.equal(afterTwo.status, 'unverified');
+  const afterThree = applyEvidenceObservation(afterTwo, third, policy, 2);
+  assert.equal(afterThree.status, 'verified');
+  assert.equal(afterThree.level, 1);
+  assert.equal(initial.observations.length, 0, 'transition must not mutate input');
+});
+
+test('valid failure occupies the mastery window and can reduce mastery naturally', () => {
+  const successful = [1, 2, 3, 4].map((minute, index) => ({
+    ...at(String(index + 1), `v${index + 1}`, 2, minute), success: true,
+  }));
+  let state = createEvidenceState('concept-a', 'evidence-a', successful[0].created_at);
+  for (const observation of successful) state = applyEvidenceObservation(state, observation, policy, 2);
+  assert.equal(state.level, 2);
+  const failure = { ...at('5', 'v5', 0, 5), success: false };
+  state = applyEvidenceObservation(state, failure, policy, 2);
+  assert.equal(state.level, 2, 'one failure still leaves three successes in a four-item window');
+  const secondFailure = { ...at('6', 'v6', 0, 6), success: false };
+  state = applyEvidenceObservation(state, secondFailure, policy, 2);
+  assert.equal(state.level, 0, 'further failures displace enough successes in the latest-N window');
+  assert.equal(state.status, 'verified', 'verification is not revoked except by reopening');
+});
+
+test('reopening archives active observations and clears both active windows', () => {
+  const observations = [1, 2, 3].map((minute, index) => ({
+    ...at(String(index + 1), `v${index + 1}`, 1, minute), success: true,
+  }));
+  let state = createEvidenceState('concept-a', 'evidence-a', observations[0].created_at);
+  for (const observation of observations) state = applyEvidenceObservation(state, observation, policy, 2);
+  assert.equal(state.status, 'verified');
+  assert.equal(state.stability_observations.length, 2);
+  const reopened = reopenEvidenceState(state, at('reopen', 'x', 0, 10).created_at);
+  assert.equal(reopened.status, 'unverified');
+  assert.equal(reopened.level, 0);
+  assert.equal(reopened.observations.length, 0);
+  assert.equal(reopened.stability_observations.length, 0);
+  assert.equal(reopened.archived_observations.length, 3);
+  assert.equal(state.observations.length, 3, 'reopening must not mutate prior state');
+});
+
+test('duplicate variant does not enter the stability window twice', () => {
+  const initial = createEvidenceState('concept-a', 'evidence-a', at('seed', 'seed', 0, 0).created_at);
+  const first = { ...at('1', 'same', 1, 1), success: true };
+  const duplicate = { ...at('2', 'same', 1, 2), success: true };
+  const once = applyEvidenceObservation(initial, first, policy, 3);
+  const twice = applyEvidenceObservation(once, duplicate, policy, 3);
+  assert.equal(twice.observations.length, 2, 'both valid attempts remain in mastery history');
+  assert.equal(twice.stability_observations.length, 1, 'same variant is not independent');
 });
