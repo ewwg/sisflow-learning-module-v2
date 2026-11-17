@@ -110,34 +110,6 @@ function LessonCard({ course, index }) {
     );
 }
 
-// ─── Загрузка ───────────────────────────────────────
-
-async function loadCourses() {
-    const data = await fetchJSON("/api/v1/courses")
-        .catch(() => fetchJSON("/courses.index.json"));
-
-    const items = normalizeCatalog(data);
-
-    // Если в ответе каталога нет title/description — обогащаем через course-tree
-    const needEnrich = items.some((c) => !c.title || c.title === c.id);
-    if (!needEnrich) return items;
-
-    const enriched = await Promise.all(
-        items.map(async (c) => {
-            if (c.title && c.title !== c.id) return c;
-            const meta = await fetchCourseTreeMeta(c.id);
-            return { ...c, ...meta };
-        })
-    );
-    return enriched;
-}
-
-async function fetchJSON(url) {
-    const r = await fetch(url);
-    if (!r.ok) throw new Error(`HTTP ${r.status} ${url}`);
-    return r.json();
-}
-
 // ─── Нормализация ответа /api/v1/courses ────────────
 
 function normalizeCatalog(data) {

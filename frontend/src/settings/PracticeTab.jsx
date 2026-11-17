@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { goldenRuleResolver } from "../exercices/photo/photoSlotContext";
+import { apiFetch } from "../lib/api";
 
 export default function PracticeTab() {
   const [topics, setTopics] = useState([]);
@@ -12,20 +13,31 @@ export default function PracticeTab() {
   const [editEx, setEditEx] = useState(null);
 
   const fileInputRef = useRef(null);
+  const loadControllerRef = useRef(null);
 
   function load() {
+    loadControllerRef.current?.abort();
+    const controller = new AbortController();
+    loadControllerRef.current = controller;
     setLoading(true);
     Promise.all([
-      fetch("/api/v1/practice").then(r => r.json()),
-      fetch("/api/v1/photos/dump").then(r => r.json())
+      apiFetch("/api/v1/practice", { signal: controller.signal }),
+      apiFetch("/api/v1/photos/dump", { signal: controller.signal })
     ]).then(([prac, ph]) => {
+      if (controller.signal.aborted) return;
       setTopics(prac.topics || []);
       setPhotos(ph.photos || []);
-      setLoading(false);
+    }).catch((err) => {
+      if (err?.name !== "AbortError") alert(`Не удалось загрузить практику: ${err.message}`);
+    }).finally(() => {
+      if (!controller.signal.aborted) setLoading(false);
     });
   }
 
-  useEffect(() => { load(); }, []);
+  useEffect(() => {
+    load();
+    return () => loadControllerRef.current?.abort();
+  }, []);
 
   const handleFileUpload = (e) => {
     const file = e.target.files?.[0];
@@ -41,13 +53,10 @@ export default function PracticeTab() {
           throw new Error("В файле нет массива 'topics'");
         }
 
-        const res = await fetch("/api/v1/practice/batch", {
+        await apiFetch("/api/v1/practice/batch", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(json)
+          json,
         });
-
-        if (!res.ok) throw new Error(await res.text());
         
         alert("Загружено успешно!");
         load();
@@ -65,10 +74,9 @@ export default function PracticeTab() {
     e.preventDefault();
     try {
       const parsedSlots = typeof editTopic.slots === "string" ? JSON.parse(editTopic.slots) : editTopic.slots;
-      await fetch("/api/v1/practice", {
+      await apiFetch("/api/v1/practice", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ type: "topic", ...editTopic, slots: parsedSlots })
+        json: { type: "topic", ...editTopic, slots: parsedSlots },
       });
       setEditTopic(null);
       load();
@@ -86,10 +94,9 @@ export default function PracticeTab() {
       // Убедимся, что level точно есть (по умолчанию 1)
       const finalLevel = editEx.level ? parseInt(editEx.level) : 1;
 
-      await fetch("/api/v1/practice", {
+      await apiFetch("/api/v1/practice", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ type: "exercise", ...editEx, level: finalLevel, content: parsedContent })
+        json: { type: "exercise", ...editEx, level: finalLevel, content: parsedContent },
       });
       setEditEx(null);
       load();
@@ -100,7 +107,7 @@ export default function PracticeTab() {
 
   const deleteItem = async (type, id) => {
     if (!confirm(`Удалить ${id}?`)) return;
-    await fetch(`/api/v1/practice/${id}?type=${type}`, { method: "DELETE" });
+    await apiFetch(`/api/v1/practice/${encodeURIComponent(id)}?type=${encodeURIComponent(type)}`, { method: "DELETE" });
     load();
     if (type === "topic" && selectedTopic?.id === id) setSelectedTopic(null);
   };

@@ -5,6 +5,7 @@ import { useParams, useSearchParams } from "react-router-dom";
 import ElementRenderer from "./ElementRenderer";
 import FeedbackBanner from "./FeedbackBanner";
 import { useLearning } from "../appshell/LearningContext";
+import { apiFetch } from "../lib/api";
 import { startActivitySession, flushActivityTelemetry, setTelemetryContext, trackActivityEvent } from "../lib/telemetry";
 import "./styles/index.css";
 
@@ -126,25 +127,20 @@ export default function LearningScreen() {
         setLoading(true);
         setError(null);
 
+        const controller = new AbortController();
         const promise = startActivitySession().then((activitySessionId) => targetUnit
-            ? fetch(`/api/v1/learning/${encodeURIComponent(id)}`, {
+            ? apiFetch(`/api/v1/learning/${encodeURIComponent(id)}`, {
                 method: "POST",
-                headers: {
-                    "Content-Type": "application/json",
-                    "X-Session-Id": activitySessionId,
-                },
-                body: JSON.stringify({
-                    action: "jump",
-                    elementId: "",
-                    answer: targetUnit,
-                }),
-            })
-            : fetch(`/api/v1/learning/${encodeURIComponent(id)}`, {
                 headers: { "X-Session-Id": activitySessionId },
+                json: { action: "jump", elementId: "", answer: targetUnit },
+                signal: controller.signal,
+            })
+            : apiFetch(`/api/v1/learning/${encodeURIComponent(id)}`, {
+                headers: { "X-Session-Id": activitySessionId },
+                signal: controller.signal,
             }));
 
         promise
-            .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
             .then((data) => {
                 if (cancelled) return;
                 applyResponse(data);
@@ -161,6 +157,7 @@ export default function LearningScreen() {
 
         return () => {
             cancelled = true;
+            controller.abort();
         };
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [id, targetUnit]);
@@ -173,22 +170,27 @@ export default function LearningScreen() {
         setHeaderOverride(null);
 
         setCourseTreeLoaded(false);
-        fetch(`/api/v1/course-tree/${encodeURIComponent(id)}`)
-            .then((r) => (r.ok ? r.json() : null))
+        const controller = new AbortController();
+        apiFetch(`/api/v1/course-tree/${encodeURIComponent(id)}`, {
+            signal: controller.signal,
+        })
             .then((tree) => {
                 if (cancelled) return;
                 setCourseTree(tree);
                 setCourseTreeLoaded(true);
                 setHeaderOverride({ title: tree?.title || id, badge: id });
             })
-            .catch(() => {
-                if (cancelled) return;
+            .catch((err) => {
+                if (cancelled || err?.name === "AbortError") return;
                 setCourseTree(null);
                 setCourseTreeLoaded(true);
                 setHeaderOverride({ title: id, badge: id });
             });
 
-        return () => { cancelled = true; };
+        return () => {
+            cancelled = true;
+            controller.abort();
+        };
     }, [id, setCourseID, setHeaderOverride]);
 
     // ─── 3. Прокидываем unit в контекст ──────────────────────
@@ -210,26 +212,21 @@ export default function LearningScreen() {
         try {
             const activitySessionId = await startActivitySession();
             await flushActivityTelemetry();
-            const response = await fetch(
+            const data = await apiFetch(
                 `/api/v1/learning/${encodeURIComponent(id)}`,
                 {
                     method: "POST",
-                    headers: {
-                        "Content-Type": "application/json",
-                        "X-Session-Id": activitySessionId,
-                    },
-                    body: JSON.stringify({
+                    headers: { "X-Session-Id": activitySessionId },
+                    json: {
                         action,
                         clientRequestId: input.clientRequestId || (globalThis.crypto?.randomUUID?.() ?? `req-${Date.now()}-${Math.random().toString(16).slice(2)}`),
                         clientAttemptId: input.clientAttemptId,
                         elementId: input.elementId,
                         optionId: input.optionId,
                         answer: input.answer,
-                    }),
+                    },
                 }
             );
-            if (!response.ok) throw new Error(`HTTP ${response.status}`);
-            const data = await response.json();
             applyResponse(data);
             if (data.unit?.id) {
                 jumpProcessed.current = data.unit.id;
@@ -351,12 +348,10 @@ function LearningReportPanel({ courseId }) {
         try {
             const activitySessionId = await startActivitySession();
             await flushActivityTelemetry();
-            const response = await fetch(
+            setReport(await apiFetch(
                 `/api/v1/learning/${encodeURIComponent(courseId)}/report`,
                 { headers: { "X-Session-Id": activitySessionId } }
-            );
-            if (!response.ok) throw new Error(`HTTP ${response.status}`);
-            setReport(await response.json());
+            ));
         } catch (error) {
             setReportError(error.message || "Не удалось сформировать отчёт");
         } finally {

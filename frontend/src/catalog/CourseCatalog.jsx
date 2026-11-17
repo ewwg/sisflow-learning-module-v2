@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
+import { apiFetch } from "../lib/api";
 import "./catalog.css";
 
 export default function CourseCatalog() {
@@ -8,15 +9,14 @@ export default function CourseCatalog() {
     const [error, setError] = useState(null);
 
     useEffect(() => {
+        const controller = new AbortController();
         let cancelled = false;
 
         async function load() {
             try {
-                const response = await fetch("/api/v1/courses");
-                if (!response.ok) {
-                    throw new Error(`HTTP ${response.status}`);
-                }
-                const data = await response.json();
+                const data = await apiFetch("/api/v1/courses", {
+                    signal: controller.signal,
+                });
                 if (cancelled) return;
                 setCourses(data.courses ?? []);
             } catch (err) {
@@ -32,6 +32,7 @@ export default function CourseCatalog() {
         load();
         return () => {
             cancelled = true;
+            controller.abort();
         };
     }, []);
 

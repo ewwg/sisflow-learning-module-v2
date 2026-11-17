@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { CATEGORIES, EXERCISES } from "../exercices/registry";
 import { SlotPhotoProvider, goldenRuleResolver } from "../exercices/photo/photoSlotContext";
 import { trackActivityEvent } from "../lib/telemetry";
+import { apiFetch } from "../lib/api";
 import { useProfile } from "../lib/useProfile";
 import ErrorBoundary from "../appshell/ErrorBoundary";
 import "./practice.css";
@@ -150,10 +151,12 @@ export default function Practice() {
   }, [activeTopic, selectedExercise]);
 
   useEffect(() => {
+    const controller = new AbortController();
     Promise.all([
-      fetch("/api/v1/photos/dump").then(r => r.json()),
-      fetch("/api/v1/practice").then(r => r.json())
+      apiFetch("/api/v1/photos/dump", { signal: controller.signal }),
+      apiFetch("/api/v1/practice", { signal: controller.signal })
     ]).then(([photosData, practiceData]) => {
+      if (controller.signal.aborted) return;
       setPhotos(photosData.photos || []);
       setTopics(practiceData.topics || []);
 
@@ -187,9 +190,12 @@ export default function Practice() {
 
       setLoading(false);
     }).catch((e) => {
-      console.error(e);
-      setLoading(false);
+      if (e?.name !== "AbortError") {
+        console.error(e);
+        setLoading(false);
+      }
     });
+    return () => controller.abort();
   }, []);
 
   if (loading) return <div className="practice__loading">Загрузка данных…</div>;

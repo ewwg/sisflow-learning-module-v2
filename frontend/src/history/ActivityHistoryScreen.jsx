@@ -6,6 +6,7 @@ import React, {
   useRef,
   useState,
 } from "react";
+import { apiFetch } from "../lib/api";
 import "./activity-history.css";
 
 const EVENT_LABELS = {
@@ -85,20 +86,15 @@ export default function ActivityHistoryScreen() {
 
   // A response may update the screen only if it belongs to the latest request.
   const eventsRequestId = useRef(0);
+  const eventsController = useRef(null);
 
   useEffect(() => {
+    const controller = new AbortController();
     let cancelled = false;
 
-    fetch("/api/v1/activity-history?sessions_limit=100&limit=1")
-      .then((response) => {
-        if (!response.ok) {
-          throw new Error(
-            `HTTP ${response.status}: ${response.statusText}`
-          );
-        }
-
-        return response.json();
-      })
+    apiFetch("/api/v1/activity-history?sessions_limit=100&limit=1", {
+      signal: controller.signal,
+    })
       .then((data) => {
         if (cancelled) return;
 
@@ -111,7 +107,7 @@ export default function ActivityHistoryScreen() {
         }
       })
       .catch((err) => {
-        if (!cancelled) {
+        if (!cancelled && err?.name !== "AbortError") {
           setError(err.message || "Не удалось загрузить историю");
         }
       })
@@ -123,12 +119,16 @@ export default function ActivityHistoryScreen() {
 
     return () => {
       cancelled = true;
+      controller.abort();
     };
   }, []);
 
   const loadEvents = useCallback(
     async (sessionID, nextOffset = 0, append = false) => {
       const requestId = ++eventsRequestId.current;
+      eventsController.current?.abort();
+      const controller = new AbortController();
+      eventsController.current = controller;
 
       if (!sessionID) {
         setEvents([]);
@@ -148,17 +148,10 @@ export default function ActivityHistoryScreen() {
           offset: String(nextOffset),
         });
 
-        const response = await fetch(
-          `/api/v1/activity-history?${params}`
+        const data = await apiFetch(
+          `/api/v1/activity-history?${params}`,
+          { signal: controller.signal }
         );
-
-        if (!response.ok) {
-          throw new Error(
-            `HTTP ${response.status}: ${response.statusText}`
-          );
-        }
-
-        const data = await response.json();
 
         // Ignore a response if the user has already selected another session
         // or started a newer pagination request.
@@ -175,7 +168,7 @@ export default function ActivityHistoryScreen() {
         setOffset(nextOffset + receivedEvents.length);
         setHasMore(Boolean(data.has_more));
       } catch (err) {
-        if (requestId !== eventsRequestId.current) return;
+        if (requestId !== eventsRequestId.current || err?.name === "AbortError") return;
 
         setError(err.message || "Не удалось загрузить события");
       } finally {
@@ -193,6 +186,7 @@ export default function ActivityHistoryScreen() {
     return () => {
       // Invalidate any outstanding request for the previous selection.
       eventsRequestId.current += 1;
+      eventsController.current?.abort();
     };
   }, [selectedSession, loadEvents]);
 

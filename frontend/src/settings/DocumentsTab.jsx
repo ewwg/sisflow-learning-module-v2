@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { apiFetch } from "../lib/api";
 
 export default function DocumentsTab() {
     const [docs, setDocs] = useState([]);
@@ -11,18 +12,31 @@ export default function DocumentsTab() {
     const [saving, setSaving] = useState(false);
     const [message, setMessage] = useState(null);
     const [creating, setCreating] = useState(false);
+    const listControllerRef = useRef(null);
+    const detailControllerRef = useRef(null);
 
-    useEffect(() => { load(); }, []);
+    useEffect(() => {
+        load();
+        return () => {
+            listControllerRef.current?.abort();
+            detailControllerRef.current?.abort();
+        };
+    }, []);
 
     function load() {
-        fetch("/api/v1/admin/docs")
-            .then((r) => r.json())
+        listControllerRef.current?.abort();
+        const controller = new AbortController();
+        listControllerRef.current = controller;
+        apiFetch("/api/v1/admin/docs", { signal: controller.signal })
             .then((d) => {
+                if (controller.signal.aborted) return;
                 setDocs(d.documents || []);
                 setFolders(d.folders || []);
                 setGroups(d.groups || []);
             })
-            .catch(() => setDocs([]));
+            .catch((err) => {
+                if (err?.name !== "AbortError") setDocs([]);
+            });
     }
 
     const grouped = useMemo(() => {
@@ -46,17 +60,29 @@ export default function DocumentsTab() {
     }, [docs, groups]);
 
     function openDoc(doc) {
+        detailControllerRef.current?.abort();
+        const controller = new AbortController();
+        detailControllerRef.current = controller;
         setLoading(true);
         setSelected(doc);
         setMessage(null);
-        fetch(`/api/v1/admin/docs/${encodeURIComponent(doc.id)}`)
-            .then((r) => r.json())
+        apiFetch(`/api/v1/admin/docs/${encodeURIComponent(doc.id)}`, {
+            signal: controller.signal,
+        })
             .then((d) => {
+                if (controller.signal.aborted) return;
                 setContent(d.content || "");
                 setOriginalContent(d.content || "");
                 setSelected((prev) => ({ ...prev, description: d.description }));
             })
-            .finally(() => setLoading(false));
+            .catch((err) => {
+                if (err?.name !== "AbortError") {
+                    setMessage({ type: "error", text: err.message || "Не удалось открыть документ" });
+                }
+            })
+            .finally(() => {
+                if (!controller.signal.aborted) setLoading(false);
+            });
     }
 
        async function save() {
@@ -69,14 +95,12 @@ export default function DocumentsTab() {
         setSaving(true);
         setMessage(null);
         try {
-            const r = await fetch(`/api/v1/admin/docs/${encodeURIComponent(selected.id)}`, {
+            const data = await apiFetch(`/api/v1/admin/docs/${encodeURIComponent(selected.id)}`, {
                 method: "PUT",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ content }),
+                json: { content },
             });
-            const data = await r.json().catch(() => ({}));
-            if (!r.ok || !data.ok) {
-                setMessage({ type: "error", text: data.error || `HTTP ${r.status}` });
+            if (!data?.ok) {
+                setMessage({ type: "error", text: data?.error || "Не удалось сохранить документ" });
             } else {
                 setMessage({ type: "ok", text: "Сохранено" });
                 setOriginalContent(content);
@@ -93,14 +117,9 @@ export default function DocumentsTab() {
         if (!selected || !selected.folder) return;
         if (!confirm(`Удалить ${selected.path}?`)) return;
         try {
-            const r = await fetch(`/api/v1/admin/docs/${encodeURIComponent(selected.id)}`, {
+            await apiFetch(`/api/v1/admin/docs/${encodeURIComponent(selected.id)}`, {
                 method: "DELETE",
             });
-            if (!r.ok) {
-                const t = await r.text();
-                setMessage({ type: "error", text: t });
-                return;
-            }
             setSelected(null);
             setContent("");
             setOriginalContent("");
@@ -215,8 +234,7 @@ export default function DocumentsTab() {
                         setCreating(false);
                         // перезагружаем список и находим созданный документ целиком
                         try {
-                            const r = await fetch("/api/v1/admin/docs");
-                            const d = await r.json();
+                            const d = await apiFetch("/api/v1/admin/docs");
                             setDocs(d.documents || []);
                             setFolders(d.folders || []);
                             setGroups(d.groups || []);
@@ -303,16 +321,10 @@ function CreateDocModal({ folders, onClose, onCreated }) {
         }
 
         try {
-            const r = await fetch("/api/v1/admin/docs", {
+            const data = await apiFetch("/api/v1/admin/docs", {
                 method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ folder, name, content: payload }),
+                json: { folder, name, content: payload },
             });
-            const data = await r.json().catch(() => ({}));
-            if (!r.ok) {
-                setError(data.error || `HTTP ${r.status}`);
-                return;
-            }
             onCreated(data);
         } catch (e) {
             setError(e.message);

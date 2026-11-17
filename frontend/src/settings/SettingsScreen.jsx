@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import DocumentsTab from "./DocumentsTab";
 import PracticeTab from "./PracticeTab";
+import { apiFetch } from "../lib/api";
 import "./settings.css";
 
 const ACTIONS = [
@@ -91,18 +92,27 @@ function ActionsTab() {
     const [specs, setSpecs] = useState([]);
 
     useEffect(() => {
-        fetch("/api/v1/courses")
-            .then((r) => r.json())
-            .then((d) => setCourses(d.courses || []))
-            .catch(() => {});
+        const controller = new AbortController();
 
-        fetch("/api/v1/admin/docs")
-            .then((r) => r.json())
+        apiFetch("/api/v1/courses", { signal: controller.signal })
             .then((d) => {
+                if (!controller.signal.aborted) setCourses(d.courses || []);
+            })
+            .catch((err) => {
+                if (err?.name !== "AbortError") setCourses([]);
+            });
+
+        apiFetch("/api/v1/admin/docs", { signal: controller.signal })
+            .then((d) => {
+                if (controller.signal.aborted) return;
                 const specDocs = (d.documents || []).filter((x) => x.group === "specs");
                 setSpecs(specDocs);
             })
-            .catch(() => {});
+            .catch((err) => {
+                if (err?.name !== "AbortError") setSpecs([]);
+            });
+
+        return () => controller.abort();
     }, []);
 
     async function run(action) {
@@ -122,16 +132,10 @@ function ActionsTab() {
         };
 
         try {
-            const r = await fetch("/api/v1/admin/run", {
+            setResult(await apiFetch("/api/v1/admin/run", {
                 method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify(body),
-            });
-            if (!r.ok) {
-                const text = await r.text();
-                throw new Error(text || `HTTP ${r.status}`);
-            }
-            setResult(await r.json());
+                json: body,
+            }));
         } catch (e) {
             setError(e.message);
         } finally {
