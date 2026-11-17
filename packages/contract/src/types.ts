@@ -1,6 +1,7 @@
 import type { z } from "zod";
 import type {
   ClosureStatusSchema,
+  ContentBundleSchema,
   ConceptDefinitionSchema,
   ConceptMechanicStateSchema,
   ConceptSchema,
@@ -22,6 +23,7 @@ export type ProgressionMode = z.infer<typeof ProgressionModeSchema>;
 export type ClosureStatus = z.infer<typeof ClosureStatusSchema>;
 export type CoverageStatus = z.infer<typeof CoverageStatusSchema>;
 export type ConceptDefinition = z.infer<typeof ConceptDefinitionSchema>;
+export type ContentBundle = z.infer<typeof ContentBundleSchema>;
 export type Concept = z.infer<typeof ConceptSchema>;
 export type EvidenceDefinition = z.infer<typeof EvidenceDefinitionSchema>;
 export type Mechanic = z.infer<typeof MechanicSchema>;
