@@ -16,7 +16,10 @@
     "react-dom": "^19.2.8",
     "react-markdown": "^10.1.0",
     "react-router-dom": "^7.18.4",
-    "remark-gfm": "^4.0.1"
+    "remark-gfm": "^4.0.1",
+    "@sisflow/contract": "0.1.0",
+    "@sisflow/mastery": "0.1.0",
+    "zod": "^3.25.76"
   },
   "devDependencies": {
     "@types/react": "^19.2.18",
