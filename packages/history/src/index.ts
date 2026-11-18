@@ -66,7 +66,7 @@ export interface HistoryQuery {
   readonly limit?: number;
 }
 
-/** Storage boundary implemented by the SQLite adapter in Phase 4.5. */
+/** Persistence boundary; concrete storage is provided by the application adapter. */
 export interface HistoryRepository {
   append(event: HistoryEvent): Promise<HistoryRecord>;
   list(query?: HistoryQuery): Promise<readonly HistoryRecord[]>;
