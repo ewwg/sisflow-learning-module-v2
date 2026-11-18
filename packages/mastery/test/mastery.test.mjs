@@ -48,11 +48,22 @@ test('stability window accepts independent variants only and requires K observat
   assert.equal(isEvidenceStable([a, b], 2, 2), false, 'duplicate variant must not fill the stability window');
 });
 
-test('concept level ignores unverified evidence and takes minimum verified level', () => {
-  assert.equal(calculateConceptLevel(
-    [{ evidence_id: 'a' }, { evidence_id: 'b' }, { evidence_id: 'c' }],
-    { a: { level: 4, status: 'verified' }, b: { level: 2, status: 'verified' }, c: { level: 5, status: 'unverified' } },
-  ), 2);
+test('concept level requires every required Evidence to be verified', () => {
+  const required = [{ evidence_id: 'a' }, { evidence_id: 'b' }, { evidence_id: 'c' }];
+  assert.equal(calculateConceptLevel(required, {
+    a: { level: 4, status: 'verified' },
+    b: { level: 2, status: 'verified' },
+    c: { level: 5, status: 'verified' },
+  }), 2);
+  assert.equal(calculateConceptLevel(required, {
+    a: { level: 4, status: 'verified' },
+    b: { level: 2, status: 'verified' },
+    c: { level: 5, status: 'unverified' },
+  }), 0, 'one unverified required Evidence keeps the Concept at zero');
+  assert.equal(calculateConceptLevel(required.slice(0, 2), {
+    a: { level: 4, status: 'verified' },
+  }), 0, 'missing required Evidence keeps the Concept at zero');
+  assert.equal(calculateConceptLevel([], {}), 0, 'a Concept without required Evidence has no inferred mastery');
 });
 
 test('coverage is independent of mastery', () => {

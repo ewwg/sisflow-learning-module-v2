@@ -135,16 +135,18 @@ export function applyMasteryObservation(
   };
 }
 
-/** Concept level is the minimum level among verified required evidence. */
+/**
+ * Concept level is the minimum level across ALL required Evidence.
+ * A missing or unverified required Evidence keeps the whole Concept at level 0.
+ */
 export function calculateConceptLevel(
   requiredEvidence: readonly { readonly evidence_id: string }[],
   evidenceLevels: Readonly<Record<string, { readonly level: number; readonly status: string }>>,
 ): number {
-  const verifiedLevels = requiredEvidence
-    .map(({ evidence_id }) => evidenceLevels[evidence_id])
-    .filter((item): item is { readonly level: number; readonly status: string } => item?.status === "verified")
-    .map((item) => item.level);
-  return verifiedLevels.length === 0 ? 0 : Math.min(...verifiedLevels);
+  if (requiredEvidence.length === 0) return 0;
+  const requiredStates = requiredEvidence.map(({ evidence_id }) => evidenceLevels[evidence_id]);
+  if (requiredStates.some((item) => item?.status !== "verified")) return 0;
+  return Math.min(...requiredStates.map((item) => item.level));
 }
 
 export type CoverageStatus = "UNCOVERED" | "DEVELOPING" | "COVERED";
