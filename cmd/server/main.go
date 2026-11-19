@@ -23,6 +23,7 @@ import (
 
 	"github.com/sisflow/learning-module/internal/config"
 	"github.com/sisflow/learning-module/internal/httpapi"
+	"github.com/sisflow/learning-module/internal/learningstore"
 	"github.com/sisflow/learning-module/internal/photorepo"
 	photoanalysis "github.com/sisflow/learning-module/learning/analysis"
 	learningruntime "github.com/sisflow/learning-module/learning/runtime"
@@ -142,6 +143,18 @@ func main() {
 
 	telemetryHandler := &httpapi.TelemetryHandler{DB: db}
 	mux.HandleFunc("/api/v1/telemetry/batch", telemetryHandler.Handle)
+
+	if db != nil {
+		learningStateRepo, repoErr := learningstore.NewPostgres(db)
+		if repoErr != nil {
+			log.Fatalf("initialize learning state repository: %v", repoErr)
+		}
+		learningStateHandler := &httpapi.LearningStateHandler{Repository: learningStateRepo}
+		mux.Handle("/api/v1/learning-state/", learningStateHandler)
+		log.Printf("learning state: PostgreSQL persistence enabled")
+	} else {
+		log.Printf("learning state: disabled (PostgreSQL is not configured)")
+	}
 
 	glossaryHandler := httpapi.NewGlossaryHandler(
 		cfg.Glossary,
@@ -518,6 +531,11 @@ func (a *learningApp) handleLearning(w http.ResponseWriter, r *http.Request) {
 		// not discard a valid learning action; the next request retries the sync.
 		log.Printf("sync learning runtime telemetry session=%q course=%q: %v", sessionID, courseID, err)
 	}
+	// The action journal is authoritative. Re-project all candidates on each
+	// request so a transient History write failure is retried after restart too.
+	if err := a.syncLearningEvidenceObservations(r.Context(), sessionID, session.Runtime); err != nil {
+		log.Printf("sync learning EvidenceObservations session=%q course=%q: %v", sessionID, courseID, err)
+	}
 
 	if reportRequest {
 		w.Header().Set("X-PhotoChoice-Analyzer-Version", "psc-telemetry-v5")
@@ -719,6 +737,9 @@ func (a *learningApp) handleLearning(w http.ResponseWriter, r *http.Request) {
 		a.journals[key] = updated
 		if err := a.syncLearningRuntimeEvents(sessionID, courseID, a.journals[key], session.Runtime); err != nil {
 			log.Printf("sync learning runtime telemetry session=%q course=%q: %v", sessionID, courseID, err)
+		}
+		if err := a.syncLearningEvidenceObservations(r.Context(), sessionID, session.Runtime); err != nil {
+			log.Printf("persist learning EvidenceObservations session=%q course=%q: %v", sessionID, courseID, err)
 		}
 	} else if r.Method == http.MethodPost && recorder.Code >= 400 && session.Runtime.Metrics != nil {
 		// Some rejected operations (notably max-attempt enforcement) are

@@ -66,7 +66,7 @@ export interface HistoryQuery {
   readonly limit?: number;
 }
 
-/** Persistence boundary; concrete storage is provided by the application adapter. */
+/** Storage boundary implemented by an application adapter (for example, the PostgreSQL HTTP adapter). */
 export interface HistoryRepository {
   append(event: HistoryEvent): Promise<HistoryRecord>;
   list(query?: HistoryQuery): Promise<readonly HistoryRecord[]>;

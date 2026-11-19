@@ -349,7 +349,15 @@
       "type": "single_choice",
       "operation": "identify_features",
       "topic_id": "1",
-      "correctAnswer": "a"
+      "correctAnswer": "a",
+      "learning": {
+        "concept_id": "skirt_silhouette_identification",
+        "evidence_id": "identify_a_line_silhouette",
+        "variant_id": "ex-a-line",
+        "target_level": 1,
+        "mechanic_id": "single_choice",
+        "evaluation_mode": "backend"
+      }
     },
     "ex-straight": {
       "id": "ex-straight",
@@ -357,7 +365,15 @@
       "type": "single_choice",
       "operation": "identify_features",
       "topic_id": "1",
-      "correctAnswer": "b"
+      "correctAnswer": "b",
+      "learning": {
+        "concept_id": "skirt_silhouette_identification",
+        "evidence_id": "identify_straight_silhouette",
+        "variant_id": "ex-straight",
+        "target_level": 1,
+        "mechanic_id": "single_choice",
+        "evaluation_mode": "backend"
+      }
     }
   },
   "photo_slots": {}

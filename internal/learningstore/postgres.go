@@ -14,7 +14,10 @@ import (
 	"time"
 )
 
-var ErrNotFound = errors.New("learning state not found")
+var (
+	ErrNotFound       = errors.New("learning state not found")
+	ErrInvalidSession = errors.New("invalid activity session")
+)
 
 type Repository struct{ db *sql.DB }
 
@@ -28,7 +31,7 @@ func NewPostgres(db *sql.DB) (*Repository, error) {
 func (r *Repository) resolveUser(ctx context.Context, sessionID string) (string, error) {
 	sessionID = strings.TrimSpace(sessionID)
 	if sessionID == "" || sessionID == "anonymous" {
-		return "", errors.New("valid activity session id is required")
+		return "", fmt.Errorf("%w: valid activity session id is required", ErrInvalidSession)
 	}
 	var userID string
 	err := r.db.QueryRowContext(ctx, `
@@ -36,13 +39,13 @@ func (r *Repository) resolveUser(ctx context.Context, sessionID string) (string,
         WHERE id = $1 AND session_type = 'activity'
     `, sessionID).Scan(&userID)
 	if errors.Is(err, sql.ErrNoRows) {
-		return "", fmt.Errorf("activity session %q does not exist", sessionID)
+		return "", fmt.Errorf("%w: activity session %q does not exist", ErrInvalidSession, sessionID)
 	}
 	if err != nil {
 		return "", fmt.Errorf("resolve activity session owner: %w", err)
 	}
 	if strings.TrimSpace(userID) == "" {
-		return "", errors.New("activity session has an empty user_id")
+		return "", fmt.Errorf("%w: activity session has an empty user_id", ErrInvalidSession)
 	}
 	return userID, nil
 }
@@ -120,6 +123,22 @@ func (r *Repository) SaveMechanicState(ctx context.Context, sessionID, conceptID
 	return nil
 }
 
+func (r *Repository) GetMechanicState(ctx context.Context, sessionID, conceptID, mechanicID string) (json.RawMessage, error) {
+	userID, err := r.resolveUser(ctx, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	var state []byte
+	err = r.db.QueryRowContext(ctx, `SELECT state FROM public.learning_concept_mechanic_states WHERE user_id=$1 AND concept_id=$2 AND mechanic_id=$3`, userID, conceptID, mechanicID).Scan(&state)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("get ConceptMechanicState: %w", err)
+	}
+	return json.RawMessage(state), nil
+}
+
 func (r *Repository) SaveReviewState(ctx context.Context, sessionID, conceptID, evidenceID string, state json.RawMessage, updatedAt time.Time) error {
 	if err := validateObject(conceptID, "concept_id", state); err != nil {
 		return err
@@ -160,17 +179,17 @@ func (r *Repository) GetReviewState(ctx context.Context, sessionID, conceptID, e
 }
 
 type HistoryEvent struct {
-	EventID    string
-	EventType  string
-	OccurredAt time.Time
-	ConceptID  string
-	EvidenceID string
-	Payload    json.RawMessage
+	EventID    string          `json:"event_id"`
+	EventType  string          `json:"event_type"`
+	OccurredAt time.Time       `json:"occurred_at"`
+	ConceptID  string          `json:"concept_id,omitempty"`
+	EvidenceID string          `json:"evidence_id,omitempty"`
+	Payload    json.RawMessage `json:"payload"`
 }
 
 type HistoryRecord struct {
 	HistoryEvent
-	Sequence int64
+	Sequence int64 `json:"sequence"`
 }
 
 // AppendHistory is idempotent by (user_id,event_id). A transaction-scoped

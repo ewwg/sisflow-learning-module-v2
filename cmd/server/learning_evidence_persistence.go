@@ -1,0 +1,111 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/sisflow/learning-module/internal/learningstore"
+	learningruntime "github.com/sisflow/learning-module/learning/runtime"
+)
+
+type evidenceHistoryAppender interface {
+	AppendHistory(ctx context.Context, sessionID string, event learningstore.HistoryEvent) (learningstore.HistoryRecord, error)
+}
+
+type candidateObservation struct {
+	ID            string    `json:"id"`
+	ConceptID     string    `json:"concept_id"`
+	EvidenceID    string    `json:"evidence_id"`
+	VariantID     string    `json:"variant_id"`
+	AttemptID     string    `json:"attempt_id"`
+	TargetLevel   int       `json:"target_level"`
+	ObservedLevel int       `json:"observed_level"`
+	Success       bool      `json:"success"`
+	CreatedAt     time.Time `json:"created_at"`
+}
+
+// persistEvidenceObservationCandidates projects authoritative backend evaluation
+// candidates from the replayable runtime journal into the separate learning
+// History store. AppendHistory is idempotent by event_id, so replay and retries
+// cannot create duplicate observations.
+func persistEvidenceObservationCandidates(
+	ctx context.Context,
+	repo evidenceHistoryAppender,
+	sessionID string,
+	events []learningruntime.Event,
+) error {
+	if repo == nil {
+		return errors.New("evidence history repository is required")
+	}
+	if strings.TrimSpace(sessionID) == "" || sessionID == "anonymous" {
+		return errors.New("valid activity session id is required")
+	}
+
+	for index, event := range events {
+		if event.Type != "evidence_observation_candidate" {
+			continue
+		}
+		if valid, _ := event.Payload["valid"].(bool); !valid {
+			continue
+		}
+		// Client/hybrid authority is not implemented in this runtime slice.
+		// Do not promote those candidates to authoritative EvidenceObservation.
+		mode, _ := event.Payload["evaluation_mode"].(string)
+		if mode != "backend" {
+			continue
+		}
+		observationRaw, err := json.Marshal(event.Payload["observation"])
+		if err != nil {
+			return fmt.Errorf("encode candidate observation at event %d: %w", index, err)
+		}
+		var observation candidateObservation
+		if err := json.Unmarshal(observationRaw, &observation); err != nil {
+			return fmt.Errorf("decode candidate observation at event %d: %w", index, err)
+		}
+		if strings.TrimSpace(observation.ID) == "" || strings.TrimSpace(observation.ConceptID) == "" ||
+			strings.TrimSpace(observation.EvidenceID) == "" || strings.TrimSpace(observation.VariantID) == "" ||
+			strings.TrimSpace(observation.AttemptID) == "" {
+			return fmt.Errorf("candidate observation at event %d is missing a required identity", index)
+		}
+		if observation.TargetLevel < 1 || observation.TargetLevel > 5 ||
+			observation.ObservedLevel < 0 || observation.ObservedLevel > 5 {
+			return fmt.Errorf("candidate observation at event %d has an invalid level", index)
+		}
+		if (observation.Success && observation.ObservedLevel != observation.TargetLevel) ||
+			(!observation.Success && observation.ObservedLevel != 0) {
+			return fmt.Errorf("candidate observation at event %d has inconsistent success and observed_level", index)
+		}
+		if observation.CreatedAt.IsZero() {
+			return fmt.Errorf("candidate observation at event %d has no created_at", index)
+		}
+
+		payload, err := json.Marshal(map[string]any{"observation": observation})
+		if err != nil {
+			return fmt.Errorf("encode History event at event %d: %w", index, err)
+		}
+		eventID := observation.ID
+		if _, err := repo.AppendHistory(ctx, sessionID, learningstore.HistoryEvent{
+			EventID: eventID, EventType: "evidence_observation_recorded",
+			OccurredAt: observation.CreatedAt.UTC(), ConceptID: observation.ConceptID,
+			EvidenceID: observation.EvidenceID, Payload: payload,
+		}); err != nil {
+			return fmt.Errorf("append EvidenceObservation %q: %w", eventID, err)
+		}
+	}
+	return nil
+}
+
+func (a *learningApp) syncLearningEvidenceObservations(ctx context.Context, sessionID string, rt *learningruntime.LearningRuntime) error {
+	if a == nil || a.db == nil || rt == nil || rt.Metrics == nil {
+		return nil
+	}
+	repo, err := learningstore.NewPostgres(a.db)
+	if err != nil {
+		return err
+	}
+	return persistEvidenceObservationCandidates(ctx, repo, sessionID, rt.Metrics.Events())
+}

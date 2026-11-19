@@ -9,18 +9,31 @@ import (
 
 // ─── Модель ──────────────────────────────────────────────
 
+// LearningEvidenceBinding explicitly connects a legacy runtime exercise to the
+// Concept/Evidence model. It is authored content metadata; it is never inferred
+// from skill, topic, operation, or required_evidence fields.
+type LearningEvidenceBinding struct {
+	ConceptID      string `json:"concept_id"`
+	EvidenceID     string `json:"evidence_id"`
+	VariantID      string `json:"variant_id"`
+	TargetLevel    int    `json:"target_level"`
+	MechanicID     string `json:"mechanic_id"`
+	EvaluationMode string `json:"evaluation_mode"`
+}
+
 type Exercise struct {
-	ID               string   `json:"id"`
-	Version          string   `json:"version"`
-	Type             string   `json:"type"`
-	Operation        string   `json:"operation"`
-	Skill            string   `json:"skill,omitempty"`       // CPS-local skill identifier
-	SkillCode        string   `json:"skill_code,omitempty"`  // canonical public.skills.code
-	ModuleCode       string   `json:"module_code,omitempty"` // canonical public.modules.code
-	TopicCode        string   `json:"topic_code,omitempty"`  // canonical public.module_topics.code
-	ContextID        string   `json:"context_id,omitempty"`
-	RequiredEvidence []string `json:"required_evidence,omitempty"`
-	TopicID          string   `json:"topic_id,omitempty"` // legacy database topic ID
+	Learning         *LearningEvidenceBinding `json:"learning,omitempty"`
+	ID               string                   `json:"id"`
+	Version          string                   `json:"version"`
+	Type             string                   `json:"type"`
+	Operation        string                   `json:"operation"`
+	Skill            string                   `json:"skill,omitempty"`       // CPS-local skill identifier
+	SkillCode        string                   `json:"skill_code,omitempty"`  // canonical public.skills.code
+	ModuleCode       string                   `json:"module_code,omitempty"` // canonical public.modules.code
+	TopicCode        string                   `json:"topic_code,omitempty"`  // canonical public.module_topics.code
+	ContextID        string                   `json:"context_id,omitempty"`
+	RequiredEvidence []string                 `json:"required_evidence,omitempty"`
+	TopicID          string                   `json:"topic_id,omitempty"` // legacy database topic ID
 
 	// Для single_choice, image_choice, true_false, identify.
 	CorrectAnswer string `json:"correctAnswer,omitempty"`
@@ -103,22 +116,23 @@ const (
 )
 
 type Evaluation struct {
-	AttemptID        string           `json:"attemptId,omitempty"`
-	SubmittedAt      time.Time        `json:"submittedAt,omitempty"`
-	ExerciseID       string           `json:"exerciseId"`
-	ElementID        string           `json:"elementId"`
-	Operation        string           `json:"operation"`
-	Answer           any              `json:"answer"`
-	Correct          bool             `json:"correct"`
-	PartialCredit    float64          `json:"partialCredit,omitempty"`
-	Result           EvaluationResult `json:"result"`
-	Skill            string           `json:"skill,omitempty"`
-	SkillCode        string           `json:"skill_code,omitempty"`
-	ModuleCode       string           `json:"module_code,omitempty"`
-	TopicCode        string           `json:"topic_code,omitempty"`
-	ContextID        string           `json:"context_id,omitempty"`
-	RequiredEvidence []string         `json:"required_evidence,omitempty"`
-	TopicID          string           `json:"topic_id,omitempty"`
+	Learning         *LearningEvidenceBinding `json:"learning,omitempty"`
+	AttemptID        string                   `json:"attemptId,omitempty"`
+	SubmittedAt      time.Time                `json:"submittedAt,omitempty"`
+	ExerciseID       string                   `json:"exerciseId"`
+	ElementID        string                   `json:"elementId"`
+	Operation        string                   `json:"operation"`
+	Answer           any                      `json:"answer"`
+	Correct          bool                     `json:"correct"`
+	PartialCredit    float64                  `json:"partialCredit,omitempty"`
+	Result           EvaluationResult         `json:"result"`
+	Skill            string                   `json:"skill,omitempty"`
+	SkillCode        string                   `json:"skill_code,omitempty"`
+	ModuleCode       string                   `json:"module_code,omitempty"`
+	TopicCode        string                   `json:"topic_code,omitempty"`
+	ContextID        string                   `json:"context_id,omitempty"`
+	RequiredEvidence []string                 `json:"required_evidence,omitempty"`
+	TopicID          string                   `json:"topic_id,omitempty"`
 	// Дополнительная обратная связь.
 	HitHotspotID   string `json:"hitHotspotId,omitempty"`
 	WhyWrong       string `json:"whyWrong,omitempty"`
@@ -137,6 +151,18 @@ func Evaluate(ex Exercise, elementID string, answer any) (Evaluation, error) {
 	}
 	if elementID == "" {
 		return Evaluation{}, fmt.Errorf("element id is empty")
+	}
+	if ex.Learning != nil {
+		b := ex.Learning
+		if strings.TrimSpace(b.ConceptID) == "" || strings.TrimSpace(b.EvidenceID) == "" || strings.TrimSpace(b.VariantID) == "" || strings.TrimSpace(b.MechanicID) == "" {
+			return Evaluation{}, fmt.Errorf("exercise %q has incomplete learning evidence binding", ex.ID)
+		}
+		if b.TargetLevel < 1 || b.TargetLevel > 5 {
+			return Evaluation{}, fmt.Errorf("exercise %q learning target_level must be between 1 and 5", ex.ID)
+		}
+		if b.EvaluationMode != "backend" && b.EvaluationMode != "client" && b.EvaluationMode != "hybrid" {
+			return Evaluation{}, fmt.Errorf("exercise %q has invalid learning evaluation_mode %q", ex.ID, b.EvaluationMode)
+		}
 	}
 
 	var (
@@ -202,6 +228,7 @@ func Evaluate(ex Exercise, elementID string, answer any) (Evaluation, error) {
 	}
 
 	evaluation := Evaluation{
+		Learning:         cloneLearningBinding(ex.Learning),
 		ExerciseID:       ex.ID,
 		Skill:            ex.Skill,
 		SkillCode:        ex.SkillCode,
@@ -534,4 +561,12 @@ func toFloat(v any) (float64, bool) {
 		return float64(n), true
 	}
 	return 0, false
+}
+
+func cloneLearningBinding(binding *LearningEvidenceBinding) *LearningEvidenceBinding {
+	if binding == nil {
+		return nil
+	}
+	copy := *binding
+	return &copy
 }
