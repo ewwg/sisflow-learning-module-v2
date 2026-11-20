@@ -22,20 +22,25 @@ import (
 	_ "github.com/lib/pq"
 
 	"github.com/sisflow/learning-module/internal/config"
+	learningcontent "github.com/sisflow/learning-module/internal/content"
 	"github.com/sisflow/learning-module/internal/httpapi"
+	"github.com/sisflow/learning-module/internal/learningprojection"
 	"github.com/sisflow/learning-module/internal/learningstore"
 	"github.com/sisflow/learning-module/internal/photorepo"
 	photoanalysis "github.com/sisflow/learning-module/learning/analysis"
+	"github.com/sisflow/learning-module/learning/mastery"
 	learningruntime "github.com/sisflow/learning-module/learning/runtime"
 )
 
 type learningApp struct {
-	db             *sql.DB
-	resources      learningruntime.ResourceStore
-	registry       learningruntime.Registry
-	materials      learningruntime.MaterialRepository
-	policy         learningruntime.PhotoPolicy
-	behaviorPolicy learningruntime.BehaviorPolicy
+	db                  *sql.DB
+	resources           learningruntime.ResourceStore
+	registry            learningruntime.Registry
+	materials           learningruntime.MaterialRepository
+	policy              learningruntime.PhotoPolicy
+	behaviorPolicy      learningruntime.BehaviorPolicy
+	concepts            map[string]mastery.Concept
+	stabilityWindowSize int
 
 	mu         sync.Mutex
 	sessions   map[string]*learningruntime.Session
@@ -50,6 +55,12 @@ func main() {
 	}
 
 	log.Printf("config: addr=%s", cfg.Addr)
+
+	concepts, err := learningcontent.LoadMasteryConcepts(cfg.ContentDir)
+	if err != nil {
+		log.Fatalf("load Mastery Concept catalog: %v", err)
+	}
+	log.Printf("Mastery Concept catalog: %d concepts", len(concepts))
 	log.Printf(
 		"registry: %d element types",
 		len(cfg.Registry.Elements),
@@ -87,14 +98,16 @@ func main() {
 	// ─── App ──────────────────────────────────────────
 
 	app := &learningApp{
-		db:         db,
-		resources:  cfg.Store,
-		registry:   cfg.Registry,
-		materials:  materials,
-		policy:     learningruntime.DefaultPhotoPolicy(),
-		sessions:   make(map[string]*learningruntime.Session),
-		sessionDir: filepath.Join("data", "sessions"),
-		journals:   make(map[string][]json.RawMessage),
+		db:                  db,
+		resources:           cfg.Store,
+		registry:            cfg.Registry,
+		materials:           materials,
+		policy:              learningruntime.DefaultPhotoPolicy(),
+		concepts:            concepts,
+		stabilityWindowSize: learningprojection.DefaultStabilityWindowSize,
+		sessions:            make(map[string]*learningruntime.Session),
+		sessionDir:          filepath.Join("data", "sessions"),
+		journals:            make(map[string][]json.RawMessage),
 	}
 
 	mux := http.NewServeMux()

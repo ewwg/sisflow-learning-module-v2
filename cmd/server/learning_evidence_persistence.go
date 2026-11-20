@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sisflow/learning-module/internal/learningprojection"
 	"github.com/sisflow/learning-module/internal/learningstore"
 	learningruntime "github.com/sisflow/learning-module/learning/runtime"
 )
@@ -100,12 +101,24 @@ func persistEvidenceObservationCandidates(
 }
 
 func (a *learningApp) syncLearningEvidenceObservations(ctx context.Context, sessionID string, rt *learningruntime.LearningRuntime) error {
-	if a == nil || a.db == nil || rt == nil || rt.Metrics == nil {
+	if a == nil || a.db == nil || rt == nil {
 		return nil
 	}
 	repo, err := learningstore.NewPostgres(a.db)
 	if err != nil {
 		return err
 	}
-	return persistEvidenceObservationCandidates(ctx, repo, sessionID, rt.Metrics.Events())
+	if rt.Metrics != nil {
+		if err := persistEvidenceObservationCandidates(ctx, repo, sessionID, rt.Metrics.Events()); err != nil {
+			return err
+		}
+	}
+	for _, concept := range a.concepts {
+		if _, err := learningprojection.RebuildConceptStateFromHistory(
+			ctx, repo, sessionID, concept, time.Now().UTC(), a.stabilityWindowSize,
+		); err != nil {
+			return fmt.Errorf("rebuild ConceptState %q from History: %w", concept.ID, err)
+		}
+	}
+	return nil
 }

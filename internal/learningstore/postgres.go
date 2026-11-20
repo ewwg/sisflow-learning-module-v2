@@ -299,3 +299,104 @@ func (r *Repository) ListHistory(ctx context.Context, sessionID string, afterSeq
 	}
 	return result, nil
 }
+
+// ProjectConceptState reads the Concept's relevant immutable History and saves
+// the resulting snapshot in one transaction. The per-user advisory lock is the
+// same lock used by AppendHistory, so no event can be appended between the
+// snapshot read and its upsert.
+func (r *Repository) ProjectConceptState(
+	ctx context.Context,
+	sessionID string,
+	conceptID string,
+	project func([]HistoryRecord) (json.RawMessage, time.Time, error),
+) error {
+	if strings.TrimSpace(conceptID) == "" {
+		return errors.New("concept_id is required")
+	}
+	if project == nil {
+		return errors.New("ConceptState projector is required")
+	}
+	userID, err := r.resolveUser(ctx, sessionID)
+	if err != nil {
+		return err
+	}
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin ConceptState projection: %w", err)
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, userID); err != nil {
+		return fmt.Errorf("lock user History for ConceptState projection: %w", err)
+	}
+
+	const pageSize = 500
+	afterSequence := int64(0)
+	records := make([]HistoryRecord, 0)
+	for {
+		rows, queryErr := tx.QueryContext(ctx, `
+            SELECT sequence, event_id, event_type, occurred_at,
+                   COALESCE(concept_id,''), COALESCE(evidence_id,''), payload
+            FROM public.learning_history_events
+            WHERE user_id=$1 AND concept_id=$2
+              AND event_type IN ('evidence_observation_recorded', 'evidence_reopened')
+              AND sequence>$3
+            ORDER BY sequence ASC
+            LIMIT $4
+        `, userID, conceptID, afterSequence, pageSize)
+		if queryErr != nil {
+			return fmt.Errorf("read History for ConceptState projection: %w", queryErr)
+		}
+		page := make([]HistoryRecord, 0, pageSize)
+		for rows.Next() {
+			var item HistoryRecord
+			var payload []byte
+			if scanErr := rows.Scan(&item.Sequence, &item.EventID, &item.EventType, &item.OccurredAt, &item.ConceptID, &item.EvidenceID, &payload); scanErr != nil {
+				rows.Close()
+				return fmt.Errorf("scan History for ConceptState projection: %w", scanErr)
+			}
+			item.Payload = json.RawMessage(payload)
+			item.OccurredAt = item.OccurredAt.UTC()
+			page = append(page, item)
+		}
+		rowsErr := rows.Err()
+		closeErr := rows.Close()
+		if rowsErr != nil {
+			return fmt.Errorf("iterate History for ConceptState projection: %w", rowsErr)
+		}
+		if closeErr != nil {
+			return fmt.Errorf("close History projection rows: %w", closeErr)
+		}
+		if len(page) == 0 {
+			break
+		}
+		afterSequence = page[len(page)-1].Sequence
+		records = append(records, page...)
+		if len(page) < pageSize {
+			break
+		}
+	}
+
+	state, updatedAt, err := project(records)
+	if err != nil {
+		return fmt.Errorf("calculate ConceptState projection: %w", err)
+	}
+	if err := validateObject(conceptID, "concept_id", state); err != nil {
+		return err
+	}
+	if updatedAt.IsZero() {
+		return errors.New("ConceptState projection updated_at is required")
+	}
+	_, err = tx.ExecContext(ctx, `
+        INSERT INTO public.learning_concept_states (user_id, concept_id, state, updated_at)
+        VALUES ($1, $2, $3::jsonb, $4)
+        ON CONFLICT (user_id, concept_id) DO UPDATE
+        SET state=EXCLUDED.state, updated_at=EXCLUDED.updated_at
+    `, userID, conceptID, []byte(state), updatedAt.UTC())
+	if err != nil {
+		return fmt.Errorf("persist projected ConceptState: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit ConceptState projection: %w", err)
+	}
+	return nil
+}

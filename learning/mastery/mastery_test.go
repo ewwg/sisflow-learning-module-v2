@@ -401,3 +401,106 @@ func TestCalculateProgressionTargetMatchesTypeScriptContract(t *testing.T) {
 		t.Fatal("expected unknown progression mode to be rejected")
 	}
 }
+
+func TestRebuildConceptStateFromHistoryReplaysInSequenceAndReopen(t *testing.T) {
+	concept := testConcept()
+	at := func(minute string) string { return "2026-11-19T10:" + minute + ":00Z" }
+	makeRecord := func(sequence int64, id, evidence, variant string, success bool, minute string) HistoryRecord {
+		level := 0
+		if success {
+			level = 1
+		}
+		observation := EvidenceObservation{
+			ID: "observation:" + id, ConceptID: concept.ID, EvidenceID: evidence,
+			VariantID: variant, AttemptID: "attempt:" + id, TargetLevel: 1,
+			ObservedLevel: level, Success: success, CreatedAt: at(minute),
+		}
+		payload, err := json.Marshal(map[string]any{"observation": observation})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return HistoryRecord{Sequence: sequence, EventID: "event:" + id,
+			EventType: HistoryEvidenceObservationRecorded, OccurredAt: at(minute),
+			ConceptID: concept.ID, EvidenceID: evidence, Payload: payload}
+	}
+
+	records := []HistoryRecord{
+		makeRecord(1, "a1", "evidence-a", "variant-a1", false, "00"),
+		makeRecord(2, "a2", "evidence-a", "variant-a2", true, "01"),
+		makeRecord(3, "a3", "evidence-a", "variant-a3", true, "02"),
+		makeRecord(4, "b1", "evidence-b", "variant-b1", true, "03"),
+		{Sequence: 5, EventID: "event:reopen", EventType: HistoryEvidenceReopened,
+			OccurredAt: at("04"), ConceptID: concept.ID, EvidenceID: "evidence-a", Payload: json.RawMessage(`{"reason":"review"}`)},
+		makeRecord(6, "a4", "evidence-a", "variant-a4", true, "05"),
+	}
+
+	state, err := RebuildConceptStateFromHistory(concept, records, "2026-11-19T11:00:00Z", 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	evidenceA := state.EvidenceStates[0]
+	evidenceB := state.EvidenceStates[1]
+	if evidenceA.Status != "unverified" || evidenceA.Level != 0 || len(evidenceA.Observations) != 1 || len(evidenceA.ArchivedObservations) != 3 {
+		t.Fatalf("unexpected reopened Evidence A state: %+v", evidenceA)
+	}
+	if evidenceB.Status != "verified" || evidenceB.Level != 1 {
+		t.Fatalf("unexpected Evidence B state: %+v", evidenceB)
+	}
+	if state.Level != 0 || state.ClosureStatus != "reopened" {
+		t.Fatalf("unexpected Concept state: %+v", state)
+	}
+}
+
+func TestRebuildConceptStateFromHistoryIsDeterministicAndIgnoresOtherEvents(t *testing.T) {
+	concept := testConcept()
+	observation := obs("one", "evidence-a", "variant-a", "2026-11-19T10:00:00Z", 1, true)
+	payload, err := json.Marshal(map[string]any{"observation": observation})
+	if err != nil {
+		t.Fatal(err)
+	}
+	records := []HistoryRecord{
+		{Sequence: 1, EventID: "selection", EventType: "evidence_selected", OccurredAt: "2026-11-19T09:59:00Z", Payload: json.RawMessage(`{}`)},
+		{Sequence: 2, EventID: "observation-event", EventType: HistoryEvidenceObservationRecorded,
+			OccurredAt: observation.CreatedAt, ConceptID: concept.ID, EvidenceID: observation.EvidenceID, Payload: payload},
+	}
+	first, err := RebuildConceptStateFromHistory(concept, records, "2026-11-19T11:00:00Z", 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := RebuildConceptStateFromHistory(concept, records, "2026-11-19T11:00:00Z", 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(first, second) {
+		t.Fatalf("replay is not deterministic:\nfirst=%+v\nsecond=%+v", first, second)
+	}
+	if got := len(second.EvidenceStates[0].Observations); got != 1 {
+		t.Fatalf("replay duplicated observation: got %d active observations", got)
+	}
+}
+
+func TestRebuildConceptStateFromHistoryRejectsInvalidJournal(t *testing.T) {
+	concept := testConcept()
+	observation := obs("one", "evidence-a", "variant-a", "2026-11-19T10:00:00Z", 1, true)
+	payload, err := json.Marshal(map[string]any{"observation": observation})
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := HistoryRecord{Sequence: 1, EventID: "event-1", EventType: HistoryEvidenceObservationRecorded,
+		OccurredAt: observation.CreatedAt, ConceptID: concept.ID, EvidenceID: observation.EvidenceID, Payload: payload}
+	tests := []struct {
+		name    string
+		records []HistoryRecord
+	}{
+		{name: "non-increasing sequence", records: []HistoryRecord{base, {Sequence: 1, EventID: "event-2", EventType: "evidence_selected", OccurredAt: observation.CreatedAt}}},
+		{name: "duplicate event id", records: []HistoryRecord{base, {Sequence: 2, EventID: base.EventID, EventType: HistoryEvidenceObservationRecorded, OccurredAt: observation.CreatedAt, ConceptID: concept.ID, EvidenceID: observation.EvidenceID, Payload: payload}}},
+		{name: "duplicate observation id", records: []HistoryRecord{base, {Sequence: 2, EventID: "event-2", EventType: HistoryEvidenceObservationRecorded, OccurredAt: observation.CreatedAt, ConceptID: concept.ID, EvidenceID: observation.EvidenceID, Payload: payload}}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if _, err := RebuildConceptStateFromHistory(concept, tt.records, "2026-11-19T11:00:00Z", 2); err == nil {
+				t.Fatal("expected invalid History to be rejected")
+			}
+		})
+	}
+}

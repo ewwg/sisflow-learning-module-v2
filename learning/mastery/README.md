@@ -41,3 +41,13 @@ go test ./learning/mastery
 
 This package is the first port slice only. It is not yet wired into the HTTP
 server, PostgreSQL projector, or History replay lifecycle.
+
+## History replay
+
+`RebuildConceptStateFromHistory(concept, records, now, stabilityWindowSize)`
+reconstructs a ConceptState from the append-only History stream. It applies only
+`evidence_observation_recorded` and `evidence_reopened`, in strictly increasing
+History sequence order; other event types remain audit-only. It rejects
+non-increasing sequences, duplicate relevant event IDs, duplicate observation
+IDs, and events that reference another Concept. The function is pure and does
+not persist the returned snapshot.
