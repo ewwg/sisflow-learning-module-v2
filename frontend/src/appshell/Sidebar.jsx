@@ -16,6 +16,7 @@ const NAV_ITEMS = [
     { to: "/history", label: "Activity History", icon: "clock" },
     { to: "/practice", label: "Practice", icon: "edit", badge: "Hotspot" },
     { to: "/learning", label: "Learning Path", icon: "cap" },
+    { to: "/kb", label: "База знаний", icon: "book" },
     { to: "/settings", label: "Settings", icon: "settings" },
 ];
 

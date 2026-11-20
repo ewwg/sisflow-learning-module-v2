@@ -6,6 +6,9 @@ import { LearningProvider } from "./appshell/LearningContext";
 import Practice from "./practice/Practice";
 import LessonsScreen from "./lessons/LessonsScreen";
 import GlossaryScreen from "./glossary/GlossaryScreen";
+import KbListScreen from "./kb/KbListScreen";
+import KbNoteScreen from "./kb/KbNoteScreen";
+import KbEditScreen from "./kb/KbEditScreen";
 import SettingsScreen from "./settings/SettingsScreen";
 import ProgressScreen from "./progress/ProgressScreen";
 import ActivityHistoryScreen from "./history/ActivityHistoryScreen";
@@ -50,6 +53,10 @@ function App() {
                         <Route path="/practice" element={<Practice />} />
                         <Route path="/settings" element={<SettingsScreen />} />
                         <Route path="/glossary" element={<GlossaryScreen />} />
+                        <Route path="/kb" element={<KbListScreen />} />
+                        <Route path="/kb/new" element={<KbEditScreen />} />
+                        <Route path="/kb/:code" element={<KbNoteScreen />} />
+                        <Route path="/kb/:code/edit" element={<KbEditScreen />} />
                         <Route path="/lady" element={<LadyPhotoCoursePlayer />} />
                         <Route path="/sandbox" element={<Sandbox />} />
 

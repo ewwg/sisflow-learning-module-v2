@@ -165,6 +165,12 @@ func main() {
 
 	mux.HandleFunc("/api/v1/glossary", glossaryHandler.Handle)
 
+	// База знаний: тонкий CRUD (просмотр, поиск, создание, правка, архив).
+	kbHandler := &httpapi.KBHandler{DB: db}
+	mux.HandleFunc("/api/v1/kb/meta", kbHandler.HandleMeta)
+	mux.HandleFunc("/api/v1/kb/notes", kbHandler.HandleCollection)
+	mux.HandleFunc("/api/v1/kb/notes/", kbHandler.HandleItem)
+
 	projectRoot, _ := os.Getwd()
 	adminHandler := httpapi.NewAdminHandler(projectRoot)
 	mux.HandleFunc("/api/v1/admin/run", adminHandler.HandleRun)
