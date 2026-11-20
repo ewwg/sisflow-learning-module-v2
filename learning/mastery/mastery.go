@@ -37,18 +37,36 @@ func validatePolicy(policy SufficiencyPolicy) error {
 }
 
 func validateConcept(concept Concept) error {
-	if strings.TrimSpace(concept.ID) == "" {
-		return fmt.Errorf("%w: concept id is required", ErrInvalidConcept)
+	if strings.TrimSpace(concept.ID) == "" || strings.TrimSpace(concept.Title) == "" {
+		return fmt.Errorf("%w: concept id and title are required", ErrInvalidConcept)
+	}
+	if strings.TrimSpace(concept.Definition.Version) == "" || strings.TrimSpace(concept.Definition.Description) == "" {
+		return fmt.Errorf("%w: definition version and description are required", ErrInvalidConcept)
 	}
 	if len(concept.Definition.Evidence) == 0 || len(concept.Definition.RequiredEvidence) == 0 {
 		return fmt.Errorf("%w: at least one Evidence and required Evidence are required", ErrInvalidConcept)
 	}
 	seen := make(map[string]bool, len(concept.Definition.Evidence))
 	for _, evidence := range concept.Definition.Evidence {
-		if strings.TrimSpace(evidence.ID) == "" || seen[evidence.ID] {
+		if strings.TrimSpace(evidence.ID) == "" || strings.TrimSpace(evidence.Title) == "" || strings.TrimSpace(evidence.Description) == "" || seen[evidence.ID] {
 			return fmt.Errorf("%w: Evidence IDs must be non-empty and unique", ErrInvalidConcept)
 		}
 		seen[evidence.ID] = true
+		if len(evidence.Levels) != MaxLevel {
+			return fmt.Errorf("%w: Evidence %s must define levels 1 through 5 exactly once", ErrInvalidConcept, evidence.ID)
+		}
+		levels := make(map[int]bool, MaxLevel)
+		for _, level := range evidence.Levels {
+			if level.Level < 1 || level.Level > MaxLevel || levels[level.Level] || strings.TrimSpace(level.Title) == "" || strings.TrimSpace(level.Description) == "" {
+				return fmt.Errorf("%w: Evidence %s has invalid or duplicate level definition", ErrInvalidConcept, evidence.ID)
+			}
+			levels[level.Level] = true
+		}
+		for level := 1; level <= MaxLevel; level++ {
+			if !levels[level] {
+				return fmt.Errorf("%w: Evidence %s must define levels 1 through 5 exactly once", ErrInvalidConcept, evidence.ID)
+			}
+		}
 		if err := validatePolicy(evidence.Sufficiency); err != nil {
 			return fmt.Errorf("%w: Evidence %s: %v", ErrInvalidConcept, evidence.ID, err)
 		}
@@ -63,7 +81,86 @@ func validateConcept(concept Concept) error {
 		}
 		seenRequired[required.EvidenceID] = true
 	}
+	if len(concept.Definition.SuitableMechanics) == 0 {
+		return fmt.Errorf("%w: at least one suitable mechanic is required", ErrInvalidConcept)
+	}
+	suitable := make(map[string]bool, len(concept.Definition.SuitableMechanics))
+	for _, mechanicID := range concept.Definition.SuitableMechanics {
+		if strings.TrimSpace(mechanicID) == "" {
+			return fmt.Errorf("%w: suitable mechanic IDs must be non-empty", ErrInvalidConcept)
+		}
+		suitable[mechanicID] = true
+	}
+	for _, mechanicID := range concept.Definition.RequiredMechanics {
+		if strings.TrimSpace(mechanicID) == "" || !suitable[mechanicID] {
+			return fmt.Errorf("%w: required_mechanics must be a subset of suitable_mechanics", ErrInvalidConcept)
+		}
+	}
+	for _, requirement := range concept.Definition.MechanicCoverage {
+		if strings.TrimSpace(requirement.MechanicID) == "" || !suitable[requirement.MechanicID] || requirement.MinValidAttempts < 0 {
+			return fmt.Errorf("%w: invalid mechanic_coverage requirement for %q", ErrInvalidConcept, requirement.MechanicID)
+		}
+	}
+	for _, prerequisite := range concept.Definition.Prerequisites {
+		if strings.TrimSpace(prerequisite) == "" {
+			return fmt.Errorf("%w: prerequisite IDs must be non-empty", ErrInvalidConcept)
+		}
+	}
 	return nil
+}
+
+// EvaluateConceptClosure checks the independent closure gates. The caller
+// supplies authoritative valid-attempt counts and transfer evaluation; this
+// package does not invent or persist either source of truth.
+func EvaluateConceptClosure(concept Concept, state ConceptState, validAttemptsByMechanic map[string]int, transferSatisfied bool) (ClosureEvaluation, error) {
+	if err := validateConcept(concept); err != nil {
+		return ClosureEvaluation{}, err
+	}
+	if state.ConceptID != concept.ID {
+		return ClosureEvaluation{}, fmt.Errorf("%w: state belongs to another Concept", ErrInvalidState)
+	}
+	byEvidence := make(map[string]EvidenceState, len(state.EvidenceStates))
+	for _, evidenceState := range state.EvidenceStates {
+		byEvidence[evidenceState.EvidenceID] = evidenceState
+	}
+	blockers := make([]string, 0)
+	for _, requirement := range concept.Definition.RequiredEvidence {
+		evidenceState, ok := byEvidence[requirement.EvidenceID]
+		if !ok || evidenceState.Status != "verified" {
+			blockers = append(blockers, "EVIDENCE_UNVERIFIED:"+requirement.EvidenceID)
+			continue
+		}
+		if evidenceState.Level < requirement.RequiredLevel {
+			blockers = append(blockers, "EVIDENCE_LEVEL_LOW:"+requirement.EvidenceID)
+		}
+		if requirement.RequiredStabilityChecks > 0 {
+			stable, err := isEvidenceStable(evidenceState.StabilityObservations, requirement.RequiredLevel, requirement.RequiredStabilityChecks)
+			if err != nil {
+				return ClosureEvaluation{}, fmt.Errorf("%w: invalid stability requirement for Evidence %s: %v", ErrInvalidConcept, requirement.EvidenceID, err)
+			}
+			if !stable {
+				blockers = append(blockers, "EVIDENCE_STABILITY_INSUFFICIENT:"+requirement.EvidenceID)
+			}
+		}
+	}
+	coverageByMechanic := make(map[string]int, len(concept.Definition.MechanicCoverage))
+	for _, requirement := range concept.Definition.MechanicCoverage {
+		coverageByMechanic[requirement.MechanicID] = requirement.MinValidAttempts
+	}
+	for _, mechanicID := range concept.Definition.RequiredMechanics {
+		attempts := validAttemptsByMechanic[mechanicID]
+		minimum := coverageByMechanic[mechanicID]
+		if attempts < 0 {
+			return ClosureEvaluation{}, fmt.Errorf("%w: valid attempts for mechanic %s cannot be negative", ErrInvalidState, mechanicID)
+		}
+		if attempts < minimum {
+			blockers = append(blockers, "MECHANIC_COVERAGE_INSUFFICIENT:"+mechanicID)
+		}
+	}
+	if concept.Definition.TransferRequired && !transferSatisfied {
+		blockers = append(blockers, "TRANSFER_NOT_SATISFIED")
+	}
+	return ClosureEvaluation{Closed: len(blockers) == 0, Blockers: blockers}, nil
 }
 
 func chronological(items []EvidenceObservation) []EvidenceObservation {
@@ -360,4 +457,96 @@ func ReopenConceptEvidence(concept Concept, state ConceptState, evidenceID, now 
 	result.ClosureStatus = "reopened"
 	result.UpdatedAt = now
 	return result, nil
+}
+
+// CalculateCoverageStatus mirrors the TypeScript coverage calculation.
+// Coverage is independent from Evidence mastery.
+func CalculateCoverageStatus(validAttempts, minValidAttempts int) (CoverageStatus, error) {
+	if validAttempts < 0 {
+		return "", errors.New("validAttempts must be >= 0")
+	}
+	if minValidAttempts < 0 {
+		return "", errors.New("minValidAttempts must be >= 0")
+	}
+	if validAttempts >= minValidAttempts {
+		return CoverageCovered, nil
+	}
+	if validAttempts == 0 {
+		return CoverageUncovered, nil
+	}
+	return CoverageDeveloping, nil
+}
+
+// CreateInitialMechanicStates creates one independent coverage state for each
+// suitable mechanic. Mechanic coverage does not alter Evidence mastery.
+func CreateInitialMechanicStates(concept Concept, now string) ([]ConceptMechanicState, error) {
+	if err := validateConcept(concept); err != nil {
+		return nil, err
+	}
+	if _, err := parseDateTime(now, "now"); err != nil {
+		return nil, err
+	}
+	states := make([]ConceptMechanicState, 0, len(concept.Definition.SuitableMechanics))
+	for _, mechanicID := range concept.Definition.SuitableMechanics {
+		states = append(states, ConceptMechanicState{
+			ConceptID: concept.ID, MechanicID: mechanicID,
+			Status: CoverageUncovered, ValidAttempts: 0, UpdatedAt: now,
+		})
+	}
+	return states, nil
+}
+
+// RecordMechanicAttempt applies an attempt to one mechanic coverage state.
+// Invalid attempts are a no-op, matching packages/state's contract.
+func RecordMechanicAttempt(state ConceptMechanicState, valid bool, minValidAttempts int, createdAt string) (ConceptMechanicState, error) {
+	if minValidAttempts < 0 {
+		return ConceptMechanicState{}, errors.New("minValidAttempts must be a non-negative integer")
+	}
+	if state.ValidAttempts < 0 {
+		return ConceptMechanicState{}, fmt.Errorf("%w: valid_attempts cannot be negative", ErrInvalidState)
+	}
+	if strings.TrimSpace(state.ConceptID) == "" || strings.TrimSpace(state.MechanicID) == "" {
+		return ConceptMechanicState{}, fmt.Errorf("%w: mechanic state concept_id and mechanic_id are required", ErrInvalidState)
+	}
+	if _, err := parseDateTime(createdAt, "created_at"); err != nil {
+		return ConceptMechanicState{}, err
+	}
+	if !valid {
+		return state, nil
+	}
+	state.ValidAttempts++
+	state.UpdatedAt = createdAt
+	if state.ValidAttempts >= minValidAttempts {
+		state.Status = CoverageCovered
+	} else if state.ValidAttempts == 0 {
+		state.Status = CoverageUncovered
+	} else {
+		state.Status = CoverageDeveloping
+	}
+	return state, nil
+}
+
+// CalculateProgressionTarget mirrors the TypeScript mastery decision. A
+// CHALLENGE request is blocked until the current level is stable; it is never
+// silently downgraded to ADVANCE.
+func CalculateProgressionTarget(currentLevel int, mode ProgressionMode, stableAtCurrentLevel bool) (ProgressionDecision, error) {
+	if currentLevel < 0 || currentLevel > MaxLevel {
+		return ProgressionDecision{}, fmt.Errorf("currentLevel must be an integer from 0 through %d", MaxLevel)
+	}
+	decision := ProgressionDecision{Mode: mode, CurrentLevel: currentLevel, TargetLevel: currentLevel, Allowed: true}
+	switch mode {
+	case ProgressionReinforce:
+		decision.TargetLevel = currentLevel
+	case ProgressionAdvance:
+		decision.TargetLevel = min(currentLevel+1, MaxLevel)
+	case ProgressionChallenge:
+		decision.TargetLevel = min(currentLevel+2, MaxLevel)
+		if !stableAtCurrentLevel {
+			decision.Allowed = false
+			decision.Reason = "CHALLENGE_REQUIRES_STABILITY"
+		}
+	default:
+		return ProgressionDecision{}, fmt.Errorf("unsupported progression mode: %q", mode)
+	}
+	return decision, nil
 }

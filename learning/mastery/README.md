@@ -8,6 +8,7 @@ from Content Contract v5.2/v5.3.
 - `CreateInitialConceptState(concept, now)`
 - `ApplyConceptEvidenceObservation(concept, state, observation, stabilityWindowSize)`
 - `ReopenConceptEvidence(concept, state, evidenceID, now)`
+- `EvaluateConceptClosure(concept, state, validAttemptsByMechanic, transferSatisfied)`
 
 The package has no dependencies outside the Go standard library. It performs
 no persistence, HTTP, session resolution, or event-journal operations. Callers
@@ -22,6 +23,12 @@ must persist the returned state and keep History as the audit source.
 - Reopening archives active observations and clears both active windows.
 - Concept level is the minimum level of all required Evidence, and is zero if
   any required Evidence is not verified.
+- Closure is evaluated independently from Concept level. It checks required
+  Evidence verification/level/stability, required mechanic coverage, and
+  transfer when required; it returns machine-readable blockers and does not
+  mutate or persist ConceptState.
+- Concept validation follows the Content Contract shape for Evidence levels,
+  required mechanics, mechanic coverage, and prerequisites.
 - Input states are not mutated.
 
 ## Tests
