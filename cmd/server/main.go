@@ -30,6 +30,7 @@ import (
 	photoanalysis "github.com/sisflow/learning-module/learning/analysis"
 	"github.com/sisflow/learning-module/learning/mastery"
 	learningruntime "github.com/sisflow/learning-module/learning/runtime"
+	"github.com/sisflow/learning-module/learning/skilllevel"
 )
 
 type learningApp struct {
@@ -166,8 +167,22 @@ func main() {
 		if repoErr != nil {
 			log.Fatalf("initialize learning state repository: %v", repoErr)
 		}
-		learningStateHandler := &httpapi.LearningStateHandler{Repository: learningStateRepo}
+		mappingPath := filepath.Join(filepath.Dir(cfg.ContentDir), "skill-mappings.json")
+		mappingFile, readErr := os.Open(mappingPath)
+		if readErr != nil {
+			log.Fatalf("open Skill mappings %q: %v", mappingPath, readErr)
+		}
+		mappings, mappingErr := skilllevel.LoadMappings(mappingFile)
+		closeErr := mappingFile.Close()
+		if mappingErr != nil {
+			log.Fatalf("load Skill mappings %q: %v", mappingPath, mappingErr)
+		}
+		if closeErr != nil {
+			log.Fatalf("close Skill mappings %q: %v", mappingPath, closeErr)
+		}
+		learningStateHandler := &httpapi.LearningStateHandler{Repository: learningStateRepo, SkillMappings: mappings.Mappings, SkillPolicies: mappings.Policies, MappingVersion: mappings.Version}
 		mux.Handle("/api/v1/learning-state/", learningStateHandler)
+		log.Printf("Skill mappings: %d Concept-to-Skill links", len(mappings.Mappings))
 		log.Printf("learning state: PostgreSQL persistence enabled")
 	} else {
 		log.Printf("learning state: disabled (PostgreSQL is not configured)")

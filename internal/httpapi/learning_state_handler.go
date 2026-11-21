@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/sisflow/learning-module/internal/learningstore"
+	"github.com/sisflow/learning-module/learning/mastery"
+	"github.com/sisflow/learning-module/learning/skilllevel"
 )
 
 const maxLearningStateBody = 1 << 20 // 1 MiB
@@ -28,7 +30,12 @@ type LearningStateRepository interface {
 	ListHistory(ctx context.Context, sessionID string, afterSequence int64, limit int) ([]learningstore.HistoryRecord, error)
 }
 
-type LearningStateHandler struct{ Repository LearningStateRepository }
+type LearningStateHandler struct {
+	Repository     LearningStateRepository
+	SkillMappings  []skilllevel.Mapping
+	SkillPolicies  []skilllevel.SkillPolicy
+	MappingVersion string
+}
 
 type stateRequest struct {
 	State     json.RawMessage `json:"state"`
@@ -61,9 +68,54 @@ func (h *LearningStateHandler) ServeHTTP(w http.ResponseWriter, r *http.Request)
 		h.handleReview(w, r, sessionID, parts[1], parts[3])
 	case len(parts) == 1 && parts[0] == "history":
 		h.handleHistory(w, r, sessionID)
+	case len(parts) == 1 && parts[0] == "skills":
+		h.handleSkills(w, r, sessionID)
 	default:
 		http.NotFound(w, r)
 	}
+}
+
+func (h *LearningStateHandler) handleSkills(w http.ResponseWriter, r *http.Request, sessionID string) {
+	if r.Method != http.MethodGet {
+		w.Header().Set("Allow", http.MethodGet)
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if len(h.SkillMappings) == 0 {
+		http.Error(w, "Skill mappings are not configured", http.StatusServiceUnavailable)
+		return
+	}
+	states := make(map[string]mastery.ConceptState)
+	for _, mapping := range h.SkillMappings {
+		if _, loaded := states[mapping.ConceptID]; loaded {
+			continue
+		}
+		raw, err := h.Repository.GetConceptState(r.Context(), sessionID, mapping.ConceptID)
+		if errors.Is(err, learningstore.ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			writeLearningStoreError(w, err, "load Skill ConceptState")
+			return
+		}
+		var state mastery.ConceptState
+		if err := json.Unmarshal(raw, &state); err != nil {
+			http.Error(w, "stored ConceptState is invalid", http.StatusInternalServerError)
+			return
+		}
+		if state.ConceptID != "" && state.ConceptID != mapping.ConceptID {
+			http.Error(w, "stored ConceptState belongs to another Concept", http.StatusInternalServerError)
+			return
+		}
+		state.ConceptID = mapping.ConceptID
+		states[mapping.ConceptID] = state
+	}
+	projected, err := skilllevel.ProjectConfigured(skilllevel.MappingFile{Version: h.MappingVersion, Mappings: h.SkillMappings, Policies: h.SkillPolicies}, states)
+	if err != nil {
+		http.Error(w, "project SkillLevel", http.StatusInternalServerError)
+		return
+	}
+	writeLearningJSON(w, http.StatusOK, map[string]any{"skills": projected})
 }
 
 func (h *LearningStateHandler) handleConcept(w http.ResponseWriter, r *http.Request, sessionID, conceptID string) {

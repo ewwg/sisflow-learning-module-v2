@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/sisflow/learning-module/internal/learningstore"
+	"github.com/sisflow/learning-module/learning/skilllevel"
 )
 
 type learningStateRepoStub struct {
@@ -155,5 +156,40 @@ func TestLearningStateHandlerReadsMechanicState(t *testing.T) {
 	h.ServeHTTP(w, r)
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"status":"COVERED"`) {
 		t.Fatalf("GET status = %d, body=%s", w.Code, w.Body.String())
+	}
+}
+
+func TestLearningStateHandlerProjectsSkillLevelFromConceptState(t *testing.T) {
+	repo := &learningStateRepoStub{concept: json.RawMessage(`{"concept_id":"skirt_silhouette_identification","level":2,"closure_status":"open"}`)}
+	h := &LearningStateHandler{Repository: repo, SkillMappings: []skilllevel.Mapping{{
+		ConceptID: "skirt_silhouette_identification", SkillID: "188", SkillCode: "silhouette_differentiation", Role: "primary", Weight: 1, Required: true,
+	}}, SkillPolicies: []skilllevel.SkillPolicy{{SkillID: "188", SkillCode: "silhouette_differentiation", Version: "1.0.0", Aggregation: skilllevel.AggregateMinimum}}, MappingVersion: "2.0.0"}
+	r := httptest.NewRequest(http.MethodGet, "/api/v1/learning-state/skills", nil)
+	r.Header.Set("X-Session-Id", "activity-1")
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d, body=%s", w.Code, w.Body.String())
+	}
+	for _, want := range []string{`"skill_id":"188"`, `"skill_code":"silhouette_differentiation"`, `"level":2`, `"status":"developing"`} {
+		if !strings.Contains(w.Body.String(), want) {
+			t.Fatalf("response missing %s: %s", want, w.Body.String())
+		}
+	}
+	if repo.lastSession != "activity-1" {
+		t.Fatalf("repository session = %q", repo.lastSession)
+	}
+}
+
+func TestLearningStateHandlerReturnsNotAssessedForMissingConceptState(t *testing.T) {
+	h := &LearningStateHandler{Repository: &learningStateRepoStub{}, SkillMappings: []skilllevel.Mapping{{
+		ConceptID: "skirt_silhouette_identification", SkillID: "188", SkillCode: "silhouette_differentiation", Role: "primary", Weight: 1, Required: true,
+	}}, SkillPolicies: []skilllevel.SkillPolicy{{SkillID: "188", SkillCode: "silhouette_differentiation", Version: "1.0.0", Aggregation: skilllevel.AggregateMinimum}}, MappingVersion: "2.0.0"}
+	r := httptest.NewRequest(http.MethodGet, "/api/v1/learning-state/skills", nil)
+	r.Header.Set("X-Session-Id", "activity-1")
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"status":"not_assessed"`) {
+		t.Fatalf("status = %d, body=%s", w.Code, w.Body.String())
 	}
 }
