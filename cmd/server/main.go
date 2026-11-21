@@ -180,7 +180,15 @@ func main() {
 		if closeErr != nil {
 			log.Fatalf("close Skill mappings %q: %v", mappingPath, closeErr)
 		}
-		learningStateHandler := &httpapi.LearningStateHandler{Repository: learningStateRepo, SkillMappings: mappings.Mappings, SkillPolicies: mappings.Policies, MappingVersion: mappings.Version}
+		adaptiveBundles, bundleErr := learningcontent.LoadAdaptiveBundles(cfg.ContentDir)
+		if bundleErr != nil {
+			log.Fatalf("load adaptive learning content: %v", bundleErr)
+		}
+		learningStateHandler := &httpapi.LearningStateHandler{
+			Repository: learningStateRepo, SkillMappings: mappings.Mappings,
+			SkillPolicies: mappings.Policies, MappingVersion: mappings.Version,
+			ContentBundles: adaptiveBundles,
+		}
 		mux.Handle("/api/v1/learning-state/", learningStateHandler)
 		log.Printf("Skill mappings: %d Concept-to-Skill links", len(mappings.Mappings))
 		log.Printf("learning state: PostgreSQL persistence enabled")

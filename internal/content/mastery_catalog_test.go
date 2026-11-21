@@ -104,3 +104,46 @@ func TestValidateLearningBindingsRejectsVariantMismatch(t *testing.T) {
 		t.Fatal("expected mismatched target level to be rejected")
 	}
 }
+
+func TestLoadAdaptiveBundlesScopesVariantsAndCapabilitiesByConcept(t *testing.T) {
+	dir := t.TempDir()
+	concept := catalogConcept("concept-a")
+	bundle := map[string]any{
+		"concepts":     []mastery.Concept{concept},
+		"mechanics":    []map[string]any{{"id": "single_choice", "title": "Single choice", "primary_operation": "recognize", "capabilities": []string{"recognize"}}},
+		"capabilities": []map[string]any{{"mechanic_id": "single_choice", "evidence_id": "evidence", "max_level": 1, "evaluation_mode": "backend"}},
+		"variants":     []map[string]any{{"id": "variant-a", "concept_id": "concept-a", "mechanic_id": "single_choice", "target_evidence": "evidence", "target_level": 1, "difficulty": 1, "payload": map[string]any{}, "version": "1.0", "status": "published"}},
+	}
+	data, err := json.Marshal(bundle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "bundle.json"), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, err := LoadAdaptiveBundles(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	loaded, ok := got["concept-a"]
+	if !ok {
+		t.Fatalf("adaptive bundle missing Concept: %#v", got)
+	}
+	if len(loaded.Concepts) != 1 || len(loaded.Mechanics) != 1 || len(loaded.Capabilities) != 1 || len(loaded.Variants) != 1 {
+		t.Fatalf("unexpected scoped bundle: %#v", loaded)
+	}
+}
+
+func TestLoadAdaptiveBundlesLoadsFirstPublishedConcept(t *testing.T) {
+	bundles, err := LoadAdaptiveBundles("../../learning/content")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bundle, ok := bundles["skirt_silhouette_identification"]
+	if !ok {
+		t.Fatal("first Concept is missing from adaptive content catalog")
+	}
+	if len(bundle.Concepts) != 1 || len(bundle.Concepts[0].Definition.Evidence) != 2 || len(bundle.Variants) != 2 || len(bundle.Capabilities) != 2 {
+		t.Fatalf("unexpected first Concept adaptive bundle: %#v", bundle)
+	}
+}

@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/sisflow/learning-module/internal/learningstore"
+	"github.com/sisflow/learning-module/learning/mastery"
+	"github.com/sisflow/learning-module/learning/rotation"
 	"github.com/sisflow/learning-module/learning/skilllevel"
 )
 
@@ -54,6 +56,11 @@ func (s *learningStateRepoStub) GetReviewState(_ context.Context, sessionID, _, 
 }
 func (s *learningStateRepoStub) AppendHistory(_ context.Context, sessionID string, event learningstore.HistoryEvent) (learningstore.HistoryRecord, error) {
 	s.lastSession = sessionID
+	for _, existing := range s.history {
+		if existing.EventID == event.EventID {
+			return existing, nil
+		}
+	}
 	record := learningstore.HistoryRecord{HistoryEvent: event, Sequence: int64(len(s.history) + 1)}
 	s.history = append(s.history, record)
 	return record, nil
@@ -191,5 +198,129 @@ func TestLearningStateHandlerReturnsNotAssessedForMissingConceptState(t *testing
 	h.ServeHTTP(w, r)
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"status":"not_assessed"`) {
 		t.Fatalf("status = %d, body=%s", w.Code, w.Body.String())
+	}
+}
+
+func TestLearningStateHandlerSelectsNextEvidenceAndPersistsHistory(t *testing.T) {
+	state := json.RawMessage(`{"concept_id":"c1","evidence_states":[{"concept_id":"c1","evidence_id":"e1","status":"unverified","level":0,"stability_observations":[]}]}`)
+	repo := &learningStateRepoStub{concept: state}
+	bundle := rotation.ContentBundle{
+		Concepts:     []mastery.Concept{{ID: "c1", Title: "Concept", Definition: mastery.ConceptDefinition{Evidence: []mastery.EvidenceDefinition{{ID: "e1"}}, SuitableMechanics: []string{"m1"}}}},
+		Capabilities: []rotation.MechanicCapability{{MechanicID: "m1", EvidenceID: "e1", MaxLevel: 1}},
+		Variants:     []rotation.Variant{{ID: "v1", ConceptID: "c1", MechanicID: "m1", TargetEvidence: "e1", TargetLevel: 1, Version: "1.0", Status: "published"}},
+	}
+	h := &LearningStateHandler{Repository: repo, ContentBundles: map[string]rotation.ContentBundle{"c1": bundle}}
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/learning-state/concepts/c1/next-evidence", strings.NewReader(`{"event_id":"select-1","progression_mode":"REINFORCE","now":"2026-11-20T10:00:00.000Z","created_at":"2026-11-20T10:00:00.000Z"}`))
+	req.Header.Set("X-Session-Id", "activity-1")
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d, body=%s", w.Code, w.Body.String())
+	}
+	if !strings.Contains(w.Body.String(), `"status":"selected"`) || !strings.Contains(w.Body.String(), `"event_type":"evidence_selected"`) {
+		t.Fatalf("unexpected selection response: %s", w.Body.String())
+	}
+	if len(repo.history) != 1 || repo.history[0].EvidenceID != "e1" {
+		t.Fatalf("selection was not persisted: %#v", repo.history)
+	}
+}
+
+func TestLearningStateHandlerPersistsEvidenceSelectionAndPreservesVariantChoice(t *testing.T) {
+	state := json.RawMessage(`{"concept_id":"c1","evidence_states":[{"concept_id":"c1","evidence_id":"e1","status":"unverified","level":0,"stability_observations":[]}]}`)
+	repo := &learningStateRepoStub{concept: state}
+	bundle := rotation.ContentBundle{
+		Concepts:     []mastery.Concept{{ID: "c1", Title: "Concept", Definition: mastery.ConceptDefinition{Evidence: []mastery.EvidenceDefinition{{ID: "e1"}}, SuitableMechanics: []string{"m1"}}}},
+		Capabilities: []rotation.MechanicCapability{{MechanicID: "m1", EvidenceID: "e1", MaxLevel: 1}},
+		Variants:     []rotation.Variant{{ID: "v1", ConceptID: "c1", MechanicID: "m1", TargetEvidence: "e1", TargetLevel: 1, Version: "1.0", Status: "published"}, {ID: "v2", ConceptID: "c1", MechanicID: "m1", TargetEvidence: "e1", TargetLevel: 1, Version: "1.0", Status: "published"}},
+	}
+	h := &LearningStateHandler{Repository: repo, ContentBundles: map[string]rotation.ContentBundle{"c1": bundle}}
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/learning-state/concepts/c1/next-evidence", strings.NewReader(`{"event_id":"select-ambiguous","progression_mode":"REINFORCE","now":"2026-11-20T10:00:00.000Z","created_at":"2026-11-20T10:00:00.000Z"}`))
+	req.Header.Set("X-Session-Id", "activity-1")
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"status":"selected"`) {
+		t.Fatalf("unexpected response: status=%d body=%s", w.Code, w.Body.String())
+	}
+	if !strings.Contains(w.Body.String(), `"trainer_plan":{"status":"selection_required"`) {
+		t.Fatalf("Trainer choice was not preserved: %s", w.Body.String())
+	}
+	if len(repo.history) != 1 || repo.history[0].EvidenceID != "e1" {
+		t.Fatalf("selected Evidence must be recorded even when Variant choice remains explicit: %#v", repo.history)
+	}
+}
+
+func TestLearningStateHandlerCreatesAndPersistsReproducibleTaskInstance(t *testing.T) {
+	state := json.RawMessage(`{"concept_id":"c1","evidence_states":[{"concept_id":"c1","evidence_id":"e1","status":"unverified","level":0,"stability_observations":[]}]}`)
+	repo := &learningStateRepoStub{concept: state}
+	bundle := rotation.ContentBundle{
+		Concepts:     []mastery.Concept{{ID: "c1", Title: "Concept", Definition: mastery.ConceptDefinition{Evidence: []mastery.EvidenceDefinition{{ID: "e1"}}, SuitableMechanics: []string{"m1"}}}},
+		Capabilities: []rotation.MechanicCapability{{MechanicID: "m1", EvidenceID: "e1", MaxLevel: 1}},
+		Variants:     []rotation.Variant{{ID: "v1", ConceptID: "c1", MechanicID: "m1", TargetEvidence: "e1", TargetLevel: 1, Difficulty: 1, Version: "1.0.0", Status: "published", Payload: map[string]any{"prompt": "identify"}}},
+	}
+	h := &LearningStateHandler{Repository: repo, ContentBundles: map[string]rotation.ContentBundle{"c1": bundle}}
+	body := `{"event_id":"select-task-1","task_event_id":"task-event-1","task_instance_id":"task-1","seed":12345,"progression_mode":"REINFORCE","now":"2026-11-20T10:00:00.000Z","created_at":"2026-11-20T10:00:00.000Z"}`
+	request := httptest.NewRequest(http.MethodPost, "/api/v1/learning-state/concepts/c1/next-task", strings.NewReader(body))
+	request.Header.Set("X-Session-Id", "activity-1")
+	response := httptest.NewRecorder()
+	h.ServeHTTP(response, request)
+	if response.Code != http.StatusCreated {
+		t.Fatalf("status=%d body=%s", response.Code, response.Body.String())
+	}
+	for _, expected := range []string{`"status":"created"`, `"variant":{"id":"v1"`, `"variant_id":"v1"`, `"variant_version":"1.0.0"`, `"seed":12345`, `"event_type":"task_instance_created"`} {
+		if !strings.Contains(response.Body.String(), expected) {
+			t.Fatalf("response missing %s: %s", expected, response.Body.String())
+		}
+	}
+	if len(repo.history) != 2 || repo.history[0].EventType != "evidence_selected" || repo.history[1].EventType != "task_instance_created" {
+		t.Fatalf("expected selection and TaskInstance History, got %#v", repo.history)
+	}
+	// A retry with identical identifiers and inputs must reuse the same two
+	// History records rather than append duplicate events.
+	retry := httptest.NewRequest(http.MethodPost, "/api/v1/learning-state/concepts/c1/next-task", strings.NewReader(body))
+	retry.Header.Set("X-Session-Id", "activity-1")
+	retryResponse := httptest.NewRecorder()
+	h.ServeHTTP(retryResponse, retry)
+	if retryResponse.Code != http.StatusCreated {
+		t.Fatalf("retry status=%d body=%s", retryResponse.Code, retryResponse.Body.String())
+	}
+	if len(repo.history) != 2 {
+		t.Fatalf("retry appended duplicate History: %d records", len(repo.history))
+	}
+}
+
+func TestLearningStateHandlerRequiresExplicitVariantWhenTrainerHasMultipleChoices(t *testing.T) {
+	state := json.RawMessage(`{"concept_id":"c1","evidence_states":[{"concept_id":"c1","evidence_id":"e1","status":"unverified","level":0,"stability_observations":[]}]}`)
+	repo := &learningStateRepoStub{concept: state}
+	bundle := rotation.ContentBundle{
+		Concepts:     []mastery.Concept{{ID: "c1", Title: "Concept", Definition: mastery.ConceptDefinition{Evidence: []mastery.EvidenceDefinition{{ID: "e1"}}, SuitableMechanics: []string{"m1"}}}},
+		Capabilities: []rotation.MechanicCapability{{MechanicID: "m1", EvidenceID: "e1", MaxLevel: 1}},
+		Variants: []rotation.Variant{
+			{ID: "v1", ConceptID: "c1", MechanicID: "m1", TargetEvidence: "e1", TargetLevel: 1, Difficulty: 1, Version: "1.0.0", Status: "published"},
+			{ID: "v2", ConceptID: "c1", MechanicID: "m1", TargetEvidence: "e1", TargetLevel: 1, Difficulty: 1, Version: "1.0.0", Status: "published"},
+		},
+	}
+	h := &LearningStateHandler{Repository: repo, ContentBundles: map[string]rotation.ContentBundle{"c1": bundle}}
+	body := `{"event_id":"select-task-2","task_event_id":"task-event-2","task_instance_id":"task-2","seed":7,"progression_mode":"REINFORCE","now":"2026-11-20T10:00:00Z","created_at":"2026-11-20T10:00:00Z"}`
+	request := httptest.NewRequest(http.MethodPost, "/api/v1/learning-state/concepts/c1/next-task", strings.NewReader(body))
+	request.Header.Set("X-Session-Id", "activity-1")
+	response := httptest.NewRecorder()
+	h.ServeHTTP(response, request)
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"status":"variant_selection_required"`) {
+		t.Fatalf("status=%d body=%s", response.Code, response.Body.String())
+	}
+	if len(repo.history) != 1 || repo.history[0].EventType != "evidence_selected" {
+		t.Fatalf("Evidence selection should be persisted before explicit Variant choice: %#v", repo.history)
+	}
+
+	chosenBody := strings.TrimSuffix(body, "}") + `,"variant_id":"v2"}`
+	chosen := httptest.NewRequest(http.MethodPost, "/api/v1/learning-state/concepts/c1/next-task", strings.NewReader(chosenBody))
+	chosen.Header.Set("X-Session-Id", "activity-1")
+	chosenResponse := httptest.NewRecorder()
+	h.ServeHTTP(chosenResponse, chosen)
+	if chosenResponse.Code != http.StatusCreated || !strings.Contains(chosenResponse.Body.String(), `"variant_id":"v2"`) {
+		t.Fatalf("explicit Variant selection failed: status=%d body=%s", chosenResponse.Code, chosenResponse.Body.String())
+	}
+	if len(repo.history) != 2 {
+		t.Fatalf("expected one selection and one TaskInstance event, got %d", len(repo.history))
 	}
 }

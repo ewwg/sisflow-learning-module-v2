@@ -1,6 +1,6 @@
 // Package learningstore persists the Concept/Evidence learning model.
 // It deliberately does not calculate mastery or scheduling: those remain pure
-// TypeScript domain packages. Every operation resolves ownership from an
+// Go domain packages. Every operation resolves ownership from an
 // existing activity session rather than accepting a user_id from the caller.
 package learningstore
 

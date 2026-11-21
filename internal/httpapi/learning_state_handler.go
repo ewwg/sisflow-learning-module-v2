@@ -6,13 +6,17 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"reflect"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/sisflow/learning-module/internal/learningstore"
+	"github.com/sisflow/learning-module/learning/adaptive"
 	"github.com/sisflow/learning-module/learning/mastery"
+	"github.com/sisflow/learning-module/learning/rotation"
 	"github.com/sisflow/learning-module/learning/skilllevel"
+	"github.com/sisflow/learning-module/learning/taskinstance"
 )
 
 const maxLearningStateBody = 1 << 20 // 1 MiB
@@ -35,6 +39,7 @@ type LearningStateHandler struct {
 	SkillMappings  []skilllevel.Mapping
 	SkillPolicies  []skilllevel.SkillPolicy
 	MappingVersion string
+	ContentBundles map[string]rotation.ContentBundle
 }
 
 type stateRequest struct {
@@ -66,6 +71,10 @@ func (h *LearningStateHandler) ServeHTTP(w http.ResponseWriter, r *http.Request)
 		h.handleMechanic(w, r, sessionID, parts[1], parts[3])
 	case len(parts) == 4 && parts[0] == "concepts" && parts[2] == "reviews":
 		h.handleReview(w, r, sessionID, parts[1], parts[3])
+	case len(parts) == 3 && parts[0] == "concepts" && parts[2] == "next-evidence":
+		h.handleNextEvidence(w, r, sessionID, parts[1])
+	case len(parts) == 3 && parts[0] == "concepts" && parts[2] == "next-task":
+		h.handleNextTask(w, r, sessionID, parts[1])
 	case len(parts) == 1 && parts[0] == "history":
 		h.handleHistory(w, r, sessionID)
 	case len(parts) == 1 && parts[0] == "skills":
@@ -73,6 +82,198 @@ func (h *LearningStateHandler) ServeHTTP(w http.ResponseWriter, r *http.Request)
 	default:
 		http.NotFound(w, r)
 	}
+}
+
+type nextEvidenceRequest struct {
+	EventID             string                  `json:"event_id"`
+	ProgressionMode     mastery.ProgressionMode `json:"progression_mode"`
+	Now                 string                  `json:"now,omitempty"`
+	StabilityWindowSize int                     `json:"stability_window_size,omitempty"`
+}
+
+func (h *LearningStateHandler) handleNextEvidence(w http.ResponseWriter, r *http.Request, sessionID, conceptID string) {
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", http.MethodPost)
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	bundle, ok := h.ContentBundles[conceptID]
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	var req nextEvidenceRequest
+	if !decodeLearningJSON(w, r, &req) {
+		return
+	}
+	if strings.TrimSpace(req.EventID) == "" {
+		http.Error(w, "event_id is required", http.StatusBadRequest)
+		return
+	}
+	if req.ProgressionMode != mastery.ProgressionReinforce && req.ProgressionMode != mastery.ProgressionAdvance && req.ProgressionMode != mastery.ProgressionChallenge {
+		http.Error(w, "progression_mode must be REINFORCE, ADVANCE, or CHALLENGE", http.StatusBadRequest)
+		return
+	}
+	if req.Now == "" {
+		req.Now = time.Now().UTC().Format("2006-01-02T15:04:05.000Z")
+	}
+	result, err := adaptive.SelectNextEvidenceForTraining(r.Context(), adaptive.SelectNextEvidenceRequest{
+		Repository: h.Repository, SessionID: sessionID, Bundle: bundle, ConceptID: conceptID,
+		ProgressionMode: req.ProgressionMode, Now: req.Now, EventID: req.EventID,
+		StabilityWindowSize: req.StabilityWindowSize,
+	})
+	if err != nil {
+		if errors.Is(err, learningstore.ErrNotFound) {
+			http.NotFound(w, r)
+			return
+		}
+		if errors.Is(err, learningstore.ErrInvalidSession) {
+			http.Error(w, "unknown or invalid activity session", http.StatusBadRequest)
+			return
+		}
+		http.Error(w, "select next Evidence", http.StatusInternalServerError)
+		return
+	}
+	writeLearningJSON(w, http.StatusOK, result)
+}
+
+type nextTaskRequest struct {
+	EventID             string                  `json:"event_id"`
+	TaskEventID         string                  `json:"task_event_id"`
+	TaskInstanceID      string                  `json:"task_instance_id"`
+	Seed                uint64                  `json:"seed"`
+	VariantID           string                  `json:"variant_id,omitempty"`
+	ProgressionMode     mastery.ProgressionMode `json:"progression_mode"`
+	Now                 string                  `json:"now,omitempty"`
+	CreatedAt           string                  `json:"created_at,omitempty"`
+	StabilityWindowSize int                     `json:"stability_window_size,omitempty"`
+}
+
+type taskInstanceHistoryPayload struct {
+	SelectionEventID string                    `json:"selection_event_id"`
+	TaskInstance     taskinstance.TaskInstance `json:"task_instance"`
+}
+
+// handleNextTask completes the selection -> Trainer resolution -> reproducible
+// TaskInstance creation path inside the single Go backend.
+func (h *LearningStateHandler) handleNextTask(w http.ResponseWriter, r *http.Request, sessionID, conceptID string) {
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", http.MethodPost)
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	bundle, ok := h.ContentBundles[conceptID]
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	var req nextTaskRequest
+	if !decodeLearningJSON(w, r, &req) {
+		return
+	}
+	if strings.TrimSpace(req.EventID) == "" || strings.TrimSpace(req.TaskEventID) == "" || strings.TrimSpace(req.TaskInstanceID) == "" {
+		http.Error(w, "event_id, task_event_id, and task_instance_id are required", http.StatusBadRequest)
+		return
+	}
+	if req.ProgressionMode != mastery.ProgressionReinforce && req.ProgressionMode != mastery.ProgressionAdvance && req.ProgressionMode != mastery.ProgressionChallenge {
+		http.Error(w, "progression_mode must be REINFORCE, ADVANCE, or CHALLENGE", http.StatusBadRequest)
+		return
+	}
+	if strings.TrimSpace(req.CreatedAt) == "" {
+		http.Error(w, "created_at is required for a reproducible TaskInstance", http.StatusBadRequest)
+		return
+	}
+	if req.Now == "" {
+		req.Now = req.CreatedAt
+	}
+	selection, err := adaptive.SelectNextEvidenceForTraining(r.Context(), adaptive.SelectNextEvidenceRequest{
+		Repository: h.Repository, SessionID: sessionID, Bundle: bundle, ConceptID: conceptID,
+		ProgressionMode: req.ProgressionMode, Now: req.Now, EventID: req.EventID,
+		StabilityWindowSize: req.StabilityWindowSize,
+	})
+	if err != nil {
+		writeLearningStoreError(w, err, "select next Evidence for TaskInstance")
+		return
+	}
+	if selection.Selection.Status != "selected" || selection.Selection.Candidate == nil {
+		writeLearningJSON(w, http.StatusOK, map[string]any{"status": selection.Selection.Status, "selection": selection.Selection})
+		return
+	}
+	candidate := selection.Selection.Candidate
+	plan := candidate.TrainerPlan
+	var selected *rotation.Variant
+	if plan.Status == "selected" && plan.Variant != nil {
+		selected = plan.Variant
+		if req.VariantID != "" && req.VariantID != selected.ID {
+			http.Error(w, "variant_id does not match the uniquely eligible Variant", http.StatusUnprocessableEntity)
+			return
+		}
+	} else if plan.Status == "selection_required" {
+		if req.VariantID == "" {
+			writeLearningJSON(w, http.StatusOK, map[string]any{
+				"status": "variant_selection_required", "selection": selection.Selection,
+				"eligible_variant_ids": candidate.EligibleVariantIDs,
+			})
+			return
+		}
+		for i := range bundle.Variants {
+			variant := &bundle.Variants[i]
+			if variant.ID == req.VariantID {
+				for _, eligibleID := range candidate.EligibleVariantIDs {
+					if eligibleID == variant.ID {
+						selected = variant
+						break
+					}
+				}
+				break
+			}
+		}
+		if selected == nil {
+			http.Error(w, "variant_id is not eligible for the selected Evidence and target level", http.StatusUnprocessableEntity)
+			return
+		}
+	} else {
+		http.Error(w, "selected Evidence has no resolvable Trainer plan", http.StatusConflict)
+		return
+	}
+	instance, err := taskinstance.Create(taskinstance.CreateInput{
+		ID: req.TaskInstanceID, Variant: *selected, Seed: req.Seed, CreatedAt: req.CreatedAt,
+	})
+	if err != nil {
+		http.Error(w, "create TaskInstance: "+err.Error(), http.StatusBadRequest)
+		return
+	}
+	occurredAt, err := time.Parse(time.RFC3339Nano, req.CreatedAt)
+	if err != nil {
+		http.Error(w, "created_at must be a valid RFC3339 date-time", http.StatusBadRequest)
+		return
+	}
+	payload, err := json.Marshal(taskInstanceHistoryPayload{SelectionEventID: req.EventID, TaskInstance: instance})
+	if err != nil {
+		http.Error(w, "encode TaskInstance History", http.StatusInternalServerError)
+		return
+	}
+	record, err := h.Repository.AppendHistory(r.Context(), sessionID, learningstore.HistoryEvent{
+		EventID: req.TaskEventID, EventType: "task_instance_created", OccurredAt: occurredAt,
+		ConceptID: conceptID, EvidenceID: candidate.EvidenceID, Payload: payload,
+	})
+	if err != nil {
+		writeLearningStoreError(w, err, "persist TaskInstance History")
+		return
+	}
+	if record.EventType != "task_instance_created" || record.ConceptID != conceptID || record.EvidenceID != candidate.EvidenceID {
+		http.Error(w, "task_event_id already exists with a different event", http.StatusConflict)
+		return
+	}
+	var persisted taskInstanceHistoryPayload
+	if err := json.Unmarshal(record.Payload, &persisted); err != nil || persisted.SelectionEventID != req.EventID || !reflect.DeepEqual(persisted.TaskInstance, instance) {
+		http.Error(w, "task_event_id already exists with a different TaskInstance", http.StatusConflict)
+		return
+	}
+	writeLearningJSON(w, http.StatusCreated, map[string]any{
+		"status": "created", "selection": selection.Selection,
+		"variant": selected, "task_instance": instance, "history_record": record,
+	})
 }
 
 func (h *LearningStateHandler) handleSkills(w http.ResponseWriter, r *http.Request, sessionID string) {
