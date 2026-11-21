@@ -68,8 +68,12 @@ func main() {
 
 	active := cfg.Index.ActiveCourses()
 	log.Printf("courses index: %d active", len(active))
-	for id := range active {
+	for id, entry := range active {
 		log.Printf("  - %s", id)
+		courseConfig := filepath.Join(entry.Path, "default.json")
+		if err := learningcontent.ValidateLearningBindings(cfg.ContentDir, courseConfig); err != nil {
+			log.Fatalf("validate learning bindings for course %q: %v", id, err)
+		}
 	}
 
 	// ─── Materials ────────────────────────────────────
