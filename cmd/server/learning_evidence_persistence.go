@@ -83,6 +83,10 @@ func persistEvidenceObservationCandidates(
 		if observation.CreatedAt.IsZero() {
 			return fmt.Errorf("candidate observation at event %d has no created_at", index)
 		}
+		// PostgreSQL timestamptz stores microsecond precision. Normalize once
+		// before encoding both the JSON observation and History occurred_at so
+		// the immutable payload and indexed timestamp remain exactly consistent.
+		observation.CreatedAt = observation.CreatedAt.UTC().Truncate(time.Microsecond)
 
 		payload, err := json.Marshal(map[string]any{"observation": observation})
 		if err != nil {

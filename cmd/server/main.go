@@ -715,11 +715,12 @@ func (a *learningApp) handleLearning(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		actionBytes, err := addActionMetadata(actionBytes, requestMeta.ClientRequestID, requestMeta.ClientAttemptID, attemptID, actionRecordedAt)
-		if err != nil {
-			http.Error(w, "could not prepare action metadata: "+err.Error(), http.StatusInternalServerError)
+		metadataActionBytes, metadataErr := addActionMetadata(actionBytes, requestMeta.ClientRequestID, requestMeta.ClientAttemptID, attemptID, actionRecordedAt)
+		if metadataErr != nil {
+			http.Error(w, "could not prepare action metadata: "+metadataErr.Error(), http.StatusInternalServerError)
 			return
 		}
+		actionBytes = metadataActionBytes
 		r.Body = io.NopCloser(bytes.NewReader(actionBytes))
 	}
 

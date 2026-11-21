@@ -28,7 +28,7 @@ func (m *memoryEvidenceHistory) AppendHistory(_ context.Context, _ string, event
 }
 
 func TestPersistEvidenceObservationCandidate(t *testing.T) {
-	createdAt := time.Date(2026, 11, 18, 17, 0, 0, 0, time.UTC)
+	createdAt := time.Date(2026, 11, 18, 17, 0, 0, 123456789, time.UTC)
 	events := []learningruntime.Event{{
 		Type: "evidence_observation_candidate",
 		Payload: map[string]any{
@@ -59,6 +59,18 @@ func TestPersistEvidenceObservationCandidate(t *testing.T) {
 	}
 	if payload.Observation["attempt_id"] != "attempt-1" || payload.Observation["observed_level"] != float64(2) {
 		t.Fatalf("unexpected observation payload: %#v", payload.Observation)
+	}
+	createdAtValue, ok := payload.Observation["created_at"].(string)
+	if !ok {
+		t.Fatalf("observation created_at has unexpected type: %#v", payload.Observation["created_at"])
+	}
+	parsedCreatedAt, err := time.Parse(time.RFC3339Nano, createdAtValue)
+	if err != nil {
+		t.Fatalf("parse normalized observation created_at: %v", err)
+	}
+	wantCreatedAt := createdAt.UTC().Truncate(time.Microsecond)
+	if !parsedCreatedAt.Equal(wantCreatedAt) || !saved.OccurredAt.Equal(wantCreatedAt) {
+		t.Fatalf("observation and History timestamps must share PostgreSQL microsecond precision: payload=%s occurred_at=%s want=%s", parsedCreatedAt, saved.OccurredAt, wantCreatedAt)
 	}
 }
 
