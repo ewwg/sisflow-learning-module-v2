@@ -1,6 +1,7 @@
 package srs
 
 import (
+	"encoding/json"
 	"math"
 	"testing"
 	"time"
@@ -99,4 +100,49 @@ func TestRejectsInvalidGradeAndNonMonotonicTime(t *testing.T) {
 	if _, err := ReviewEvidence(reviewed, GradeGood, "2025-12-31T12:00:00Z", nil); err == nil {
 		t.Fatal("expected timestamp order error")
 	}
+}
+
+func TestRebuildEvidenceReviewStateFromHistoryReplaysGradesInSequence(t *testing.T) {
+	at1 := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	firstPayload, _ := json.Marshal(map[string]any{"grade": GradeGood})
+	secondPayload, _ := json.Marshal(map[string]any{"grade": GradeAgain})
+	records := []HistoryRecord{
+		{Sequence: 1, EventID: "review-1", EventType: HistorySRSReviewRecorded, OccurredAt: at1.Format(time.RFC3339Nano), ConceptID: "c", EvidenceID: "e", Payload: firstPayload},
+		{Sequence: 2, EventID: "review-2", EventType: HistorySRSReviewRecorded, OccurredAt: at1.Add(24 * time.Hour).Format(time.RFC3339Nano), ConceptID: "c", EvidenceID: "e", Payload: secondPayload},
+	}
+	state, err := RebuildEvidenceReviewStateFromHistory("c", "e", records, at1.Add(48*time.Hour).Format(time.RFC3339Nano))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.Reps != 2 || state.Lapses != 1 || state.LastReviewedAt == nil {
+		t.Fatalf("unexpected replayed review state: %+v", state)
+	}
+	first, _ := ReviewEvidence(mustInitialReviewState(t, "c", "e", at1), GradeGood, at1.Format(time.RFC3339Nano), nil)
+	want, _ := ReviewEvidence(first, GradeAgain, at1.Add(24*time.Hour).Format(time.RFC3339Nano), nil)
+	if state.Stability != want.Stability || state.Difficulty != want.Difficulty || state.DueAt == nil || *state.DueAt != *want.DueAt {
+		t.Fatalf("replayed FSRS state differs from sequential ReviewEvidence: got=%+v want=%+v", state, want)
+	}
+}
+
+func TestRebuildEvidenceReviewStateRejectsWrongEvidenceAndDuplicateEvents(t *testing.T) {
+	at := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC).Format(time.RFC3339Nano)
+	payload, _ := json.Marshal(map[string]any{"grade": GradeGood})
+	base := HistoryRecord{Sequence: 1, EventID: "review-1", EventType: HistorySRSReviewRecorded, OccurredAt: at, ConceptID: "c", EvidenceID: "e", Payload: payload}
+	if _, err := RebuildEvidenceReviewStateFromHistory("c", "e", []HistoryRecord{base, {Sequence: 2, EventID: "review-1", EventType: HistorySRSReviewRecorded, OccurredAt: at, ConceptID: "c", EvidenceID: "e", Payload: payload}}, at); err == nil {
+		t.Fatal("expected duplicate SRS event to be rejected")
+	}
+	wrong := base
+	wrong.EvidenceID = "other"
+	if _, err := RebuildEvidenceReviewStateFromHistory("c", "e", []HistoryRecord{wrong}, at); err == nil {
+		t.Fatal("expected SRS event for another Evidence to be rejected")
+	}
+}
+
+func mustInitialReviewState(t *testing.T, conceptID, evidenceID string, at time.Time) EvidenceReviewState {
+	t.Helper()
+	state, err := CreateInitialReviewState(conceptID, evidenceID, at.Format(time.RFC3339Nano))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return state
 }

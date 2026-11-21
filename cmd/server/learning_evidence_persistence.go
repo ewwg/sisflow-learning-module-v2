@@ -59,6 +59,15 @@ func persistEvidenceObservationCandidates(
 		if mode != "backend" {
 			continue
 		}
+		reviewGrade := 0
+		switch value := event.Payload["review_grade"].(type) {
+		case int:
+			reviewGrade = value
+		case int64:
+			reviewGrade = int(value)
+		case float64:
+			reviewGrade = int(value)
+		}
 		observationRaw, err := json.Marshal(event.Payload["observation"])
 		if err != nil {
 			return fmt.Errorf("encode candidate observation at event %d: %w", index, err)
@@ -87,18 +96,56 @@ func persistEvidenceObservationCandidates(
 		// before encoding both the JSON observation and History occurred_at so
 		// the immutable payload and indexed timestamp remain exactly consistent.
 		observation.CreatedAt = observation.CreatedAt.UTC().Truncate(time.Microsecond)
+		// Older journal entries predate review_grade. Preserve replay compatibility
+		// with a conservative binary mapping; current Runtime events include the
+		// partial-credit-aware grade explicitly.
+		if reviewGrade == 0 {
+			if observation.Success {
+				reviewGrade = 3
+			} else {
+				reviewGrade = 1
+			}
+		}
+		if reviewGrade < 1 || reviewGrade > 4 {
+			return fmt.Errorf("candidate observation at event %d has an invalid SRS review grade", index)
+		}
 
 		payload, err := json.Marshal(map[string]any{"observation": observation})
 		if err != nil {
 			return fmt.Errorf("encode History event at event %d: %w", index, err)
 		}
 		eventID := observation.ID
-		if _, err := repo.AppendHistory(ctx, sessionID, learningstore.HistoryEvent{
+		observationRecord, err := repo.AppendHistory(ctx, sessionID, learningstore.HistoryEvent{
 			EventID: eventID, EventType: "evidence_observation_recorded",
 			OccurredAt: observation.CreatedAt.UTC(), ConceptID: observation.ConceptID,
 			EvidenceID: observation.EvidenceID, Payload: payload,
-		}); err != nil {
+		})
+		if err != nil {
 			return fmt.Errorf("append EvidenceObservation %q: %w", eventID, err)
+		}
+		if observationRecord.EventID != eventID || observationRecord.EventType != "evidence_observation_recorded" ||
+			observationRecord.ConceptID != observation.ConceptID || observationRecord.EvidenceID != observation.EvidenceID {
+			return fmt.Errorf("History event_id %q already exists with a different EvidenceObservation", eventID)
+		}
+		gradePayload, err := json.Marshal(map[string]any{"grade": reviewGrade})
+		if err != nil {
+			return fmt.Errorf("encode SRS review event for observation %q: %w", eventID, err)
+		}
+		srsEventID := "srs-review:" + observation.AttemptID
+		srsRecord, err := repo.AppendHistory(ctx, sessionID, learningstore.HistoryEvent{
+			EventID: srsEventID, EventType: "srs_review_recorded", OccurredAt: observation.CreatedAt.UTC(),
+			ConceptID: observation.ConceptID, EvidenceID: observation.EvidenceID, Payload: gradePayload,
+		})
+		if err != nil {
+			return fmt.Errorf("append SRS review for observation %q: %w", eventID, err)
+		}
+		var persistedReview struct {
+			Grade int `json:"grade"`
+		}
+		if srsRecord.EventID != srsEventID || srsRecord.EventType != "srs_review_recorded" ||
+			srsRecord.ConceptID != observation.ConceptID || srsRecord.EvidenceID != observation.EvidenceID ||
+			!srsRecord.OccurredAt.Equal(observation.CreatedAt) || json.Unmarshal(srsRecord.Payload, &persistedReview) != nil || persistedReview.Grade != reviewGrade {
+			return fmt.Errorf("History event_id %q already exists with a different SRS review", srsEventID)
 		}
 	}
 	return nil
@@ -118,10 +165,18 @@ func (a *learningApp) syncLearningEvidenceObservations(ctx context.Context, sess
 		}
 	}
 	for _, concept := range a.concepts {
+		now := time.Now().UTC()
 		if _, err := learningprojection.RebuildConceptStateFromHistory(
-			ctx, repo, sessionID, concept, time.Now().UTC(), a.stabilityWindowSize,
+			ctx, repo, sessionID, concept, now, a.stabilityWindowSize,
 		); err != nil {
 			return fmt.Errorf("rebuild ConceptState %q from History: %w", concept.ID, err)
+		}
+		for _, evidence := range concept.Definition.Evidence {
+			if _, err := learningprojection.RebuildEvidenceReviewStateFromHistory(
+				ctx, repo, sessionID, concept.ID, evidence.ID, now,
+			); err != nil {
+				return fmt.Errorf("rebuild EvidenceReviewState %q/%q from History: %w", concept.ID, evidence.ID, err)
+			}
 		}
 	}
 	return nil

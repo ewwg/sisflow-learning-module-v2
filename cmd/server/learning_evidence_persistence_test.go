@@ -44,8 +44,8 @@ func TestPersistEvidenceObservationCandidate(t *testing.T) {
 	if err := persistEvidenceObservationCandidates(context.Background(), repo, "activity-1", events); err != nil {
 		t.Fatal(err)
 	}
-	if len(repo.events) != 1 {
-		t.Fatalf("expected one History event, got %d", len(repo.events))
+	if len(repo.events) != 2 {
+		t.Fatalf("expected EvidenceObservation and SRS History events, got %d", len(repo.events))
 	}
 	saved := repo.events["observation:attempt-1"]
 	if saved.EventType != "evidence_observation_recorded" || saved.ConceptID != "concept-a" || saved.EvidenceID != "evidence-a" {
@@ -71,6 +71,16 @@ func TestPersistEvidenceObservationCandidate(t *testing.T) {
 	wantCreatedAt := createdAt.UTC().Truncate(time.Microsecond)
 	if !parsedCreatedAt.Equal(wantCreatedAt) || !saved.OccurredAt.Equal(wantCreatedAt) {
 		t.Fatalf("observation and History timestamps must share PostgreSQL microsecond precision: payload=%s occurred_at=%s want=%s", parsedCreatedAt, saved.OccurredAt, wantCreatedAt)
+	}
+	srsEvent := repo.events["srs-review:attempt-1"]
+	if srsEvent.EventType != "srs_review_recorded" || srsEvent.ConceptID != "concept-a" || srsEvent.EvidenceID != "evidence-a" || !srsEvent.OccurredAt.Equal(wantCreatedAt) {
+		t.Fatalf("unexpected SRS History event: %#v", srsEvent)
+	}
+	var srsPayload struct {
+		Grade int `json:"grade"`
+	}
+	if err := json.Unmarshal(srsEvent.Payload, &srsPayload); err != nil || srsPayload.Grade != 3 {
+		t.Fatalf("successful observation should create Good review grade: payload=%s grade=%d err=%v", srsEvent.Payload, srsPayload.Grade, err)
 	}
 }
 
@@ -130,10 +140,10 @@ func TestPersistEvidenceObservationCandidateCanBeReplayed(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if repo.calls != 2 {
-		t.Fatalf("expected retry to append same idempotency key twice, calls=%d", repo.calls)
+	if repo.calls != 4 {
+		t.Fatalf("expected observation and SRS append to be retried idempotently, calls=%d", repo.calls)
 	}
-	if len(repo.events) != 1 {
-		t.Fatalf("replay must leave exactly one History record, got %d", len(repo.events))
+	if len(repo.events) != 2 {
+		t.Fatalf("replay must leave exactly one observation and one SRS event, got %d", len(repo.events))
 	}
 }

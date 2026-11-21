@@ -33,9 +33,15 @@ func LoadAdaptiveBundles(root string) (map[string]rotation.ContentBundle, error)
 		if err != nil {
 			return nil, fmt.Errorf("read adaptive content %q: %w", path, err)
 		}
+		if issues := ValidateContentBundleJSON(data); len(issues) > 0 {
+			return nil, fmt.Errorf("invalid adaptive content %q: %s: %s at %s", path, issues[0].Code, issues[0].Message, issues[0].Path)
+		}
 		var source rotation.ContentBundle
 		if err := json.Unmarshal(data, &source); err != nil {
 			return nil, fmt.Errorf("decode adaptive content %q: %w", path, err)
+		}
+		if issues := ValidateContentBundle(source); len(issues) > 0 {
+			return nil, fmt.Errorf("invalid adaptive content %q: %s: %s at %s", path, issues[0].Code, issues[0].Message, issues[0].Path)
 		}
 		for _, concept := range source.Concepts {
 			if _, exists := result[concept.ID]; exists {

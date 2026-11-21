@@ -111,6 +111,7 @@ func TestPostgresIntegrationHTTPRuntimeToMasterySurvivesRestart(t *testing.T) {
 		_, _ = cleanDB.Exec(`DELETE FROM public.session_skill_results WHERE session_id=$1`, sessionID)
 		_, _ = cleanDB.Exec(`DELETE FROM public.telemetry_events WHERE session_id=$1`, sessionID)
 		_, _ = cleanDB.Exec(`DELETE FROM public.learning_concept_states WHERE user_id=$1`, userID)
+		_, _ = cleanDB.Exec(`DELETE FROM public.learning_evidence_review_states WHERE user_id=$1`, userID)
 		_, _ = cleanDB.Exec(`DELETE FROM public.learning_history_events WHERE user_id=$1`, userID)
 		_, _ = cleanDB.Exec(`DELETE FROM public.learning_history_counters WHERE user_id=$1`, userID)
 		_, _ = cleanDB.Exec(`DELETE FROM public.sessions WHERE id=$1 AND user_id=$2`, sessionID, userID)
@@ -239,11 +240,52 @@ func TestPostgresIntegrationHTTPRuntimeToMasterySurvivesRestart(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read PostgreSQL History after HTTP submit: %v", err)
 	}
-	if len(history) != 1 {
-		t.Fatalf("expected one persisted EvidenceObservation, got %d records: %+v", len(history), history)
+	if len(history) != 2 {
+		t.Fatalf("expected one EvidenceObservation and one SRS review event, got %d records: %+v", len(history), history)
 	}
-	if history[0].EventType != mastery.HistoryEvidenceObservationRecorded || history[0].ConceptID != "skirt_silhouette_identification" || history[0].EvidenceID != "identify_a_line_silhouette" {
-		t.Fatalf("unexpected HTTP-generated History event: %+v", history[0])
+	var observationEvent, reviewEvent *learningstore.HistoryRecord
+	for i := range history {
+		event := &history[i]
+		if event.ConceptID != "skirt_silhouette_identification" || event.EvidenceID != "identify_a_line_silhouette" {
+			t.Fatalf("unexpected HTTP-generated History event scope: %+v", *event)
+		}
+		switch event.EventType {
+		case mastery.HistoryEvidenceObservationRecorded:
+			if observationEvent != nil {
+				t.Fatalf("duplicate EvidenceObservation events: %+v", history)
+			}
+			observationEvent = event
+		case "srs_review_recorded":
+			if reviewEvent != nil {
+				t.Fatalf("duplicate SRS review events: %+v", history)
+			}
+			reviewEvent = event
+		default:
+			t.Fatalf("unexpected HTTP-generated History event: %+v", *event)
+		}
+	}
+	if observationEvent == nil || reviewEvent == nil {
+		t.Fatalf("expected both EvidenceObservation and SRS review History events: %+v", history)
+	}
+	var reviewPayload struct {
+		Grade int `json:"grade"`
+	}
+	if err := json.Unmarshal(reviewEvent.Payload, &reviewPayload); err != nil || reviewPayload.Grade != 3 {
+		t.Fatalf("correct answer should persist FSRS Good grade: payload=%s grade=%d err=%v", reviewEvent.Payload, reviewPayload.Grade, err)
+	}
+	reviewStateRaw, err := repo.GetReviewState(ctx, sessionID, "skirt_silhouette_identification", "identify_a_line_silhouette")
+	if err != nil {
+		t.Fatalf("read projected EvidenceReviewState: %v", err)
+	}
+	var reviewState struct {
+		Reps  int    `json:"reps"`
+		State string `json:"state"`
+	}
+	if err := json.Unmarshal(reviewStateRaw, &reviewState); err != nil {
+		t.Fatalf("decode EvidenceReviewState: %v", err)
+	}
+	if reviewState.Reps != 1 || reviewState.State == "" {
+		t.Fatalf("expected one persisted FSRS review, got %+v", reviewState)
 	}
 	stateBeforeRestart, err := repo.GetConceptState(ctx, sessionID, "skirt_silhouette_identification")
 	if err != nil {
@@ -298,8 +340,20 @@ func TestPostgresIntegrationHTTPRuntimeToMasterySurvivesRestart(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read History after restart: %v", err)
 	}
-	if len(historyAfterRestart) != 1 || historyAfterRestart[0].EventID != history[0].EventID {
-		t.Fatalf("restart replay duplicated or changed History: before=%+v after=%+v", history, historyAfterRestart)
+	if len(historyAfterRestart) != len(history) {
+		t.Fatalf("restart replay duplicated or dropped History events: before=%+v after=%+v", history, historyAfterRestart)
+	}
+	for i := range history {
+		if historyAfterRestart[i].EventID != history[i].EventID || historyAfterRestart[i].EventType != history[i].EventType {
+			t.Fatalf("restart replay changed History at index %d: before=%+v after=%+v", i, history[i], historyAfterRestart[i])
+		}
+	}
+	reviewStateAfterRestart, err := repoAfterRestart.GetReviewState(ctx, sessionID, "skirt_silhouette_identification", "identify_a_line_silhouette")
+	if err != nil {
+		t.Fatalf("read EvidenceReviewState after restart: %v", err)
+	}
+	if string(reviewStateAfterRestart) != string(reviewStateRaw) {
+		t.Fatalf("EvidenceReviewState changed after restart replay: before=%s after=%s", reviewStateRaw, reviewStateAfterRestart)
 	}
 	stateAfterRestart, err := repoAfterRestart.GetConceptState(ctx, sessionID, "skirt_silhouette_identification")
 	if err != nil {

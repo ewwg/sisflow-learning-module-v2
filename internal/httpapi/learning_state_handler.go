@@ -34,8 +34,16 @@ type LearningStateRepository interface {
 	ListHistory(ctx context.Context, sessionID string, afterSequence int64, limit int) ([]learningstore.HistoryRecord, error)
 }
 
+// TaskRuntimeLauncher enters a published course exercise in the existing
+// LearningRuntime and returns its normal learning response. The implementation
+// lives in cmd/server so the HTTP API does not own or duplicate Runtime state.
+type TaskRuntimeLauncher interface {
+	LaunchTask(ctx context.Context, sessionID, courseID, exerciseID, taskInstanceID string) (json.RawMessage, error)
+}
+
 type LearningStateHandler struct {
 	Repository     LearningStateRepository
+	TaskLauncher   TaskRuntimeLauncher
 	SkillMappings  []skilllevel.Mapping
 	SkillPolicies  []skilllevel.SkillPolicy
 	MappingVersion string
@@ -151,6 +159,8 @@ type nextTaskRequest struct {
 
 type taskInstanceHistoryPayload struct {
 	SelectionEventID string                    `json:"selection_event_id"`
+	CourseID         string                    `json:"course_id"`
+	ExerciseID       string                    `json:"exercise_id"`
 	TaskInstance     taskinstance.TaskInstance `json:"task_instance"`
 }
 
@@ -236,6 +246,16 @@ func (h *LearningStateHandler) handleNextTask(w http.ResponseWriter, r *http.Req
 		http.Error(w, "selected Evidence has no resolvable Trainer plan", http.StatusConflict)
 		return
 	}
+	if h.TaskLauncher == nil {
+		http.Error(w, "LearningRuntime task launcher is not configured", http.StatusServiceUnavailable)
+		return
+	}
+	courseID, _ := selected.Payload["course_id"].(string)
+	exerciseID, _ := selected.Payload["exercise_id"].(string)
+	if strings.TrimSpace(courseID) == "" || strings.TrimSpace(exerciseID) == "" {
+		http.Error(w, "selected Variant payload must identify course_id and exercise_id", http.StatusUnprocessableEntity)
+		return
+	}
 	instance, err := taskinstance.Create(taskinstance.CreateInput{
 		ID: req.TaskInstanceID, Variant: *selected, Seed: req.Seed, CreatedAt: req.CreatedAt,
 	})
@@ -248,7 +268,9 @@ func (h *LearningStateHandler) handleNextTask(w http.ResponseWriter, r *http.Req
 		http.Error(w, "created_at must be a valid RFC3339 date-time", http.StatusBadRequest)
 		return
 	}
-	payload, err := json.Marshal(taskInstanceHistoryPayload{SelectionEventID: req.EventID, TaskInstance: instance})
+	payload, err := json.Marshal(taskInstanceHistoryPayload{
+		SelectionEventID: req.EventID, CourseID: courseID, ExerciseID: exerciseID, TaskInstance: instance,
+	})
 	if err != nil {
 		http.Error(w, "encode TaskInstance History", http.StatusInternalServerError)
 		return
@@ -266,13 +288,24 @@ func (h *LearningStateHandler) handleNextTask(w http.ResponseWriter, r *http.Req
 		return
 	}
 	var persisted taskInstanceHistoryPayload
-	if err := json.Unmarshal(record.Payload, &persisted); err != nil || persisted.SelectionEventID != req.EventID || !reflect.DeepEqual(persisted.TaskInstance, instance) {
+	if err := json.Unmarshal(record.Payload, &persisted); err != nil || persisted.SelectionEventID != req.EventID || (persisted.CourseID != "" && persisted.CourseID != courseID) || (persisted.ExerciseID != "" && persisted.ExerciseID != exerciseID) || !reflect.DeepEqual(persisted.TaskInstance, instance) {
 		http.Error(w, "task_event_id already exists with a different TaskInstance", http.StatusConflict)
+		return
+	}
+	runtimeResponse, err := h.TaskLauncher.LaunchTask(r.Context(), sessionID, courseID, exerciseID, instance.ID)
+	if err != nil {
+		http.Error(w, "launch selected exercise in LearningRuntime: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if !json.Valid(runtimeResponse) {
+		http.Error(w, "LearningRuntime returned an invalid response", http.StatusInternalServerError)
 		return
 	}
 	writeLearningJSON(w, http.StatusCreated, map[string]any{
 		"status": "created", "selection": selection.Selection,
+		"course_id": courseID, "exercise_id": exerciseID,
 		"variant": selected, "task_instance": instance, "history_record": record,
+		"runtime": runtimeResponse,
 	})
 }
 

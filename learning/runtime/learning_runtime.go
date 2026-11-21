@@ -374,6 +374,7 @@ func (r *LearningRuntime) handleSubmit(
 			if evaluation.Correct {
 				observedLevel = binding.TargetLevel
 			}
+			reviewGrade := reviewGradeForEvaluation(evaluation)
 			observation := map[string]any{
 				"id":             "observation:" + evaluation.AttemptID,
 				"concept_id":     binding.ConceptID,
@@ -388,6 +389,7 @@ func (r *LearningRuntime) handleSubmit(
 			r.Metrics.LogEvent("evidence_observation_candidate", unit.ID, map[string]any{
 				"valid":           true,
 				"evaluation_mode": binding.EvaluationMode,
+				"review_grade":    reviewGrade,
 				"mechanic_id":     binding.MechanicID,
 				"observation":     observation,
 			})
@@ -429,6 +431,19 @@ func (r *LearningRuntime) handleSubmit(
 		Action: ActionSubmit,
 		Submit: true,
 	}, nil
+}
+
+// reviewGradeForEvaluation maps objective backend outcomes to the FSRS grade
+// contract. Correct is Good, partial credit is Hard, and no credit is Again;
+// Easy is deliberately reserved for an explicit learner confidence signal.
+func reviewGradeForEvaluation(evaluation Evaluation) int {
+	if evaluation.Correct {
+		return 3
+	}
+	if evaluation.PartialCredit > 0 {
+		return 2
+	}
+	return 1
 }
 
 func (r *LearningRuntime) handleSkip() (

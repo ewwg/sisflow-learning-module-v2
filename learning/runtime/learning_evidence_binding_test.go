@@ -58,3 +58,22 @@ func TestSkirtSilhouetteExercisesHaveExplicitLearningBindings(t *testing.T) {
 		}
 	}
 }
+
+func TestReviewGradeForEvaluationUsesOnlyObjectiveOutcome(t *testing.T) {
+	cases := []struct {
+		name       string
+		evaluation Evaluation
+		want       int
+	}{
+		{name: "correct", evaluation: Evaluation{Correct: true}, want: 3},
+		{name: "partial", evaluation: Evaluation{PartialCredit: 0.5}, want: 2},
+		{name: "incorrect", evaluation: Evaluation{}, want: 1},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := reviewGradeForEvaluation(tc.evaluation); got != tc.want {
+				t.Fatalf("reviewGradeForEvaluation()=%d, want %d", got, tc.want)
+			}
+		})
+	}
+}

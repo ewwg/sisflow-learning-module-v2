@@ -8,13 +8,17 @@ import (
 
 	"github.com/sisflow/learning-module/internal/learningstore"
 	"github.com/sisflow/learning-module/learning/mastery"
+	"github.com/sisflow/learning-module/learning/srs"
 )
 
 type memoryProjectionRepository struct {
-	records []learningstore.HistoryRecord
-	state   json.RawMessage
-	updated time.Time
-	calls   int
+	records       []learningstore.HistoryRecord
+	state         json.RawMessage
+	updated       time.Time
+	calls         int
+	reviewState   json.RawMessage
+	reviewUpdated time.Time
+	reviewCalls   int
 }
 
 func (r *memoryProjectionRepository) ProjectConceptState(
@@ -30,6 +34,20 @@ func (r *memoryProjectionRepository) ProjectConceptState(
 	}
 	r.state = append(json.RawMessage(nil), state...)
 	r.updated = updatedAt
+	return nil
+}
+
+func (r *memoryProjectionRepository) ProjectEvidenceReviewState(
+	_ context.Context, _ string, _, _ string,
+	project func([]learningstore.HistoryRecord) (json.RawMessage, time.Time, error),
+) error {
+	r.reviewCalls++
+	state, updatedAt, err := project(r.records)
+	if err != nil {
+		return err
+	}
+	r.reviewState = append(json.RawMessage(nil), state...)
+	r.reviewUpdated = updatedAt
 	return nil
 }
 
@@ -105,5 +123,28 @@ func TestRebuildConceptStateFromHistoryRejectsObservationForAnotherConcept(t *te
 	concept.ID = "other-concept"
 	if _, err := RebuildConceptStateFromHistory(context.Background(), repo, "activity-1", concept, time.Now().UTC(), 2); err == nil {
 		t.Fatal("expected observation for another Concept to be rejected")
+	}
+}
+
+func TestRebuildEvidenceReviewStateFromHistoryPersistsFSRSProjection(t *testing.T) {
+	at := time.Date(2026, 11, 20, 10, 0, 0, 0, time.UTC)
+	payload, _ := json.Marshal(map[string]any{"grade": srs.GradeGood})
+	repo := &memoryProjectionRepository{records: []learningstore.HistoryRecord{{
+		HistoryEvent: learningstore.HistoryEvent{EventID: "review-1", EventType: srs.HistorySRSReviewRecorded,
+			OccurredAt: at, ConceptID: "concept-a", EvidenceID: "evidence-a", Payload: payload}, Sequence: 1,
+	}}}
+	state, err := RebuildEvidenceReviewStateFromHistory(context.Background(), repo, "activity-1", "concept-a", "evidence-a", at.Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.Reps != 1 || state.State != srs.ReviewActive || repo.reviewCalls != 1 || repo.reviewUpdated.IsZero() {
+		t.Fatalf("unexpected review projection: state=%+v calls=%d updated=%s", state, repo.reviewCalls, repo.reviewUpdated)
+	}
+	var persisted srs.EvidenceReviewState
+	if err := json.Unmarshal(repo.reviewState, &persisted); err != nil {
+		t.Fatal(err)
+	}
+	if persisted.Reps != state.Reps || persisted.DueAt == nil || state.DueAt == nil || *persisted.DueAt != *state.DueAt {
+		t.Fatalf("persisted review state differs: persisted=%+v returned=%+v", persisted, state)
 	}
 }

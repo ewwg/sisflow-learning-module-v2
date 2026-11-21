@@ -15,6 +15,20 @@ import (
 	"github.com/sisflow/learning-module/learning/skilllevel"
 )
 
+type taskLauncherStub struct {
+	calls      int
+	sessionID  string
+	courseID   string
+	exerciseID string
+	taskID     string
+}
+
+func (s *taskLauncherStub) LaunchTask(_ context.Context, sessionID, courseID, exerciseID, taskID string) (json.RawMessage, error) {
+	s.calls++
+	s.sessionID, s.courseID, s.exerciseID, s.taskID = sessionID, courseID, exerciseID, taskID
+	return json.RawMessage(`{"unit":{"id":"u-q-a-line"},"state":"active"}`), nil
+}
+
 type learningStateRepoStub struct {
 	concept     json.RawMessage
 	review      json.RawMessage
@@ -255,9 +269,10 @@ func TestLearningStateHandlerCreatesAndPersistsReproducibleTaskInstance(t *testi
 	bundle := rotation.ContentBundle{
 		Concepts:     []mastery.Concept{{ID: "c1", Title: "Concept", Definition: mastery.ConceptDefinition{Evidence: []mastery.EvidenceDefinition{{ID: "e1"}}, SuitableMechanics: []string{"m1"}}}},
 		Capabilities: []rotation.MechanicCapability{{MechanicID: "m1", EvidenceID: "e1", MaxLevel: 1}},
-		Variants:     []rotation.Variant{{ID: "v1", ConceptID: "c1", MechanicID: "m1", TargetEvidence: "e1", TargetLevel: 1, Difficulty: 1, Version: "1.0.0", Status: "published", Payload: map[string]any{"prompt": "identify"}}},
+		Variants:     []rotation.Variant{{ID: "v1", ConceptID: "c1", MechanicID: "m1", TargetEvidence: "e1", TargetLevel: 1, Difficulty: 1, Version: "1.0.0", Status: "published", Payload: map[string]any{"course_id": "skirt-silhouette-mvp", "exercise_id": "ex-a-line"}}},
 	}
-	h := &LearningStateHandler{Repository: repo, ContentBundles: map[string]rotation.ContentBundle{"c1": bundle}}
+	launcher := &taskLauncherStub{}
+	h := &LearningStateHandler{Repository: repo, TaskLauncher: launcher, ContentBundles: map[string]rotation.ContentBundle{"c1": bundle}}
 	body := `{"event_id":"select-task-1","task_event_id":"task-event-1","task_instance_id":"task-1","seed":12345,"progression_mode":"REINFORCE","now":"2026-11-20T10:00:00.000Z","created_at":"2026-11-20T10:00:00.000Z"}`
 	request := httptest.NewRequest(http.MethodPost, "/api/v1/learning-state/concepts/c1/next-task", strings.NewReader(body))
 	request.Header.Set("X-Session-Id", "activity-1")
@@ -266,13 +281,16 @@ func TestLearningStateHandlerCreatesAndPersistsReproducibleTaskInstance(t *testi
 	if response.Code != http.StatusCreated {
 		t.Fatalf("status=%d body=%s", response.Code, response.Body.String())
 	}
-	for _, expected := range []string{`"status":"created"`, `"variant":{"id":"v1"`, `"variant_id":"v1"`, `"variant_version":"1.0.0"`, `"seed":12345`, `"event_type":"task_instance_created"`} {
+	for _, expected := range []string{`"status":"created"`, `"variant":{"id":"v1"`, `"variant_id":"v1"`, `"variant_version":"1.0.0"`, `"seed":12345`, `"event_type":"task_instance_created"`, `"runtime":{"unit":{"id":"u-q-a-line"}`} {
 		if !strings.Contains(response.Body.String(), expected) {
 			t.Fatalf("response missing %s: %s", expected, response.Body.String())
 		}
 	}
 	if len(repo.history) != 2 || repo.history[0].EventType != "evidence_selected" || repo.history[1].EventType != "task_instance_created" {
 		t.Fatalf("expected selection and TaskInstance History, got %#v", repo.history)
+	}
+	if launcher.calls != 1 || launcher.sessionID != "activity-1" || launcher.courseID != "skirt-silhouette-mvp" || launcher.exerciseID != "ex-a-line" || launcher.taskID != "task-1" {
+		t.Fatalf("TaskInstance was not launched through LearningRuntime: %#v", launcher)
 	}
 	// A retry with identical identifiers and inputs must reuse the same two
 	// History records rather than append duplicate events.
@@ -295,11 +313,12 @@ func TestLearningStateHandlerRequiresExplicitVariantWhenTrainerHasMultipleChoice
 		Concepts:     []mastery.Concept{{ID: "c1", Title: "Concept", Definition: mastery.ConceptDefinition{Evidence: []mastery.EvidenceDefinition{{ID: "e1"}}, SuitableMechanics: []string{"m1"}}}},
 		Capabilities: []rotation.MechanicCapability{{MechanicID: "m1", EvidenceID: "e1", MaxLevel: 1}},
 		Variants: []rotation.Variant{
-			{ID: "v1", ConceptID: "c1", MechanicID: "m1", TargetEvidence: "e1", TargetLevel: 1, Difficulty: 1, Version: "1.0.0", Status: "published"},
-			{ID: "v2", ConceptID: "c1", MechanicID: "m1", TargetEvidence: "e1", TargetLevel: 1, Difficulty: 1, Version: "1.0.0", Status: "published"},
+			{ID: "v1", ConceptID: "c1", MechanicID: "m1", TargetEvidence: "e1", TargetLevel: 1, Difficulty: 1, Version: "1.0.0", Status: "published", Payload: map[string]any{"course_id": "skirt-silhouette-mvp", "exercise_id": "ex-a-line"}},
+			{ID: "v2", ConceptID: "c1", MechanicID: "m1", TargetEvidence: "e1", TargetLevel: 1, Difficulty: 1, Version: "1.0.0", Status: "published", Payload: map[string]any{"course_id": "skirt-silhouette-mvp", "exercise_id": "ex-a-line"}},
 		},
 	}
-	h := &LearningStateHandler{Repository: repo, ContentBundles: map[string]rotation.ContentBundle{"c1": bundle}}
+	launcher := &taskLauncherStub{}
+	h := &LearningStateHandler{Repository: repo, TaskLauncher: launcher, ContentBundles: map[string]rotation.ContentBundle{"c1": bundle}}
 	body := `{"event_id":"select-task-2","task_event_id":"task-event-2","task_instance_id":"task-2","seed":7,"progression_mode":"REINFORCE","now":"2026-11-20T10:00:00Z","created_at":"2026-11-20T10:00:00Z"}`
 	request := httptest.NewRequest(http.MethodPost, "/api/v1/learning-state/concepts/c1/next-task", strings.NewReader(body))
 	request.Header.Set("X-Session-Id", "activity-1")
@@ -322,5 +341,8 @@ func TestLearningStateHandlerRequiresExplicitVariantWhenTrainerHasMultipleChoice
 	}
 	if len(repo.history) != 2 {
 		t.Fatalf("expected one selection and one TaskInstance event, got %d", len(repo.history))
+	}
+	if launcher.calls != 1 || launcher.taskID != "task-2" || launcher.exerciseID != "ex-a-line" {
+		t.Fatalf("explicitly selected Variant was not launched: %#v", launcher)
 	}
 }

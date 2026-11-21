@@ -400,3 +400,103 @@ func (r *Repository) ProjectConceptState(
 	}
 	return nil
 }
+
+// ProjectEvidenceReviewState rebuilds one FSRS schedule from immutable SRS
+// History and persists it under the same per-user advisory lock as History
+// appends. If no SRS events exist, an older explicitly stored state is left
+// untouched.
+func (r *Repository) ProjectEvidenceReviewState(
+	ctx context.Context,
+	sessionID, conceptID, evidenceID string,
+	project func([]HistoryRecord) (json.RawMessage, time.Time, error),
+) error {
+	if strings.TrimSpace(conceptID) == "" || strings.TrimSpace(evidenceID) == "" {
+		return errors.New("concept_id and evidence_id are required")
+	}
+	if project == nil {
+		return errors.New("EvidenceReviewState projector is required")
+	}
+	userID, err := r.resolveUser(ctx, sessionID)
+	if err != nil {
+		return err
+	}
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin EvidenceReviewState projection: %w", err)
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, userID); err != nil {
+		return fmt.Errorf("lock user History for EvidenceReviewState projection: %w", err)
+	}
+
+	const pageSize = 500
+	afterSequence := int64(0)
+	records := make([]HistoryRecord, 0)
+	for {
+		rows, queryErr := tx.QueryContext(ctx, `
+            SELECT sequence, event_id, event_type, occurred_at,
+                   COALESCE(concept_id,''), COALESCE(evidence_id,''), payload
+            FROM public.learning_history_events
+            WHERE user_id=$1 AND concept_id=$2 AND evidence_id=$3
+              AND event_type='srs_review_recorded' AND sequence>$4
+            ORDER BY sequence ASC LIMIT $5
+        `, userID, conceptID, evidenceID, afterSequence, pageSize)
+		if queryErr != nil {
+			return fmt.Errorf("read History for EvidenceReviewState projection: %w", queryErr)
+		}
+		page := make([]HistoryRecord, 0, pageSize)
+		for rows.Next() {
+			var item HistoryRecord
+			var payload []byte
+			if scanErr := rows.Scan(&item.Sequence, &item.EventID, &item.EventType, &item.OccurredAt, &item.ConceptID, &item.EvidenceID, &payload); scanErr != nil {
+				rows.Close()
+				return fmt.Errorf("scan History for EvidenceReviewState projection: %w", scanErr)
+			}
+			item.Payload = json.RawMessage(payload)
+			item.OccurredAt = item.OccurredAt.UTC()
+			page = append(page, item)
+		}
+		rowsErr := rows.Err()
+		closeErr := rows.Close()
+		if rowsErr != nil {
+			return fmt.Errorf("iterate History for EvidenceReviewState projection: %w", rowsErr)
+		}
+		if closeErr != nil {
+			return fmt.Errorf("close EvidenceReviewState projection rows: %w", closeErr)
+		}
+		if len(page) == 0 {
+			break
+		}
+		afterSequence = page[len(page)-1].Sequence
+		records = append(records, page...)
+		if len(page) < pageSize {
+			break
+		}
+	}
+	if len(records) == 0 {
+		return tx.Commit()
+	}
+	state, updatedAt, err := project(records)
+	if err != nil {
+		return fmt.Errorf("calculate EvidenceReviewState projection: %w", err)
+	}
+	if err := validateObject(evidenceID, "evidence_id", state); err != nil {
+		return err
+	}
+	if updatedAt.IsZero() {
+		return errors.New("EvidenceReviewState projection updated_at is required")
+	}
+	_, err = tx.ExecContext(ctx, `
+        INSERT INTO public.learning_evidence_review_states (user_id, concept_id, evidence_id, state, updated_at)
+        VALUES ($1, $2, $3, $4::jsonb, $5)
+        ON CONFLICT (user_id, concept_id, evidence_id) DO UPDATE
+        SET state=EXCLUDED.state, updated_at=EXCLUDED.updated_at
+    `, userID, conceptID, evidenceID, []byte(state), updatedAt.UTC())
+	if err != nil {
+		return fmt.Errorf("persist projected EvidenceReviewState: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit EvidenceReviewState projection: %w", err)
+	}
+	return nil
+}

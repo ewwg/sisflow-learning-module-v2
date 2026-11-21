@@ -185,7 +185,7 @@ func main() {
 			log.Fatalf("load adaptive learning content: %v", bundleErr)
 		}
 		learningStateHandler := &httpapi.LearningStateHandler{
-			Repository: learningStateRepo, SkillMappings: mappings.Mappings,
+			Repository: learningStateRepo, TaskLauncher: app, SkillMappings: mappings.Mappings,
 			SkillPolicies: mappings.Policies, MappingVersion: mappings.Version,
 			ContentBundles: adaptiveBundles,
 		}
