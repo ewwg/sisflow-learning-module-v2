@@ -1,0 +1,111 @@
+# notifications — как затестить
+
+Три уровня: оффлайн-юнит-тесты → локальная интеграция с заглушками → боевые сервисы.
+Первые два не требуют никаких ключей и работают без интернета.
+
+## Уровень 1. Юнит-тесты (без сети и кредов)
+
+```bash
+go test -v ./...
+```
+
+Что покрывается:
+
+| Тест | Что проверяет |
+| --- | --- |
+| `TestFallbackFirstSuccess` | приоритет каналов: email упал → telegram доставил |
+| `TestAllChannelsFail` | ошибка «all channels failed» с последней причиной |
+| `TestUnregisteredChannelsError` | корректная ошибка, если канал не зарегистрирован (без `%!w(<nil>)`) |
+| `TestEmailNilMetadataNoPanic` | nil-метаданные не паникуют |
+| `TestEmailHeadersRealSMTPFlow` | письмо через **фейковый SMTP-сервер**: Subject закодирован (RFC 2047), `\r\n` в Title не пробивается заголовком (header injection) |
+| `TestTelegramIDFromMetadata` | telegram_id как int64 / int / float64 (после JSON) / мусор |
+| `TestTelegramSendRealFlow` | весь путь отправки через **фейковый api.telegram.org**: ParseMode=HTML, экранирование `<`, float64-метаданные |
+| `TestTelegramSendAPIError` | ошибка API оборачивается и уводит канал в fallback |
+| `TestInAppSenderInsert` | INSERT: колонки, порядок аргументов, `created_at` в UTC (через sqlmock) |
+| `TestInAppSenderDBError` | ошибка БД оборачивается |
+
+В CI достаточно этого уровня — гоняется без внешних сервисов.
+
+## Уровень 2. Локальная интеграция (docker-заглушки)
+
+### Email — MailHog (локальный SMTP-приёмник с веб-интерфейсом)
+
+```bash
+docker run -d --name mailhog -p 1025:1025 -p 8025:8025 mailhog/mailhog
+SMTP_HOST=localhost SMTP_PORT=1025 MAIL_TO=me@example.com go run ./cmd/smoketest
+# письмо открываем на http://localhost:8025
+```
+
+Учётка не нужна: без `SMTP_USER` AUTH не отправляется. Здесь видно, как письмо
+выглядит реально (тема, кодировка, HTML-тело).
+
+### In-App — PostgreSQL
+
+```bash
+docker run -d --name pg -p 5432:5432 -e POSTGRES_PASSWORD=test postgres:16
+docker exec -i pg psql -U postgres < schema.sql
+DATABASE_URL=postgres://postgres:test@localhost:5432/postgres?sslmode=disable go run ./cmd/smoketest
+docker exec pg psql -U postgres -c "SELECT id, title, channel, status, created_at FROM notifications ORDER BY id DESC LIMIT 5;"
+```
+
+### Push / Telegram
+
+Оффлайн-путь уже покрыт юнит-тестами с фейковыми серверами. Для ручной проверки
+через смоук нужны реальные ключи — они бесплатные и делаются за пару минут
+(см. уровень 3).
+
+## Уровень 3. Боевые сервисы
+
+### Telegram
+
+1. Создайте бота у [@BotFather](https://t.me/BotFather) — получите `TG_TOKEN`.
+2. Напишите боту любое сообщение, затем узнайте свой chat_id у [@userinfobot](https://t.me/userinfobot) — это `TG_CHAT_ID`.
+3. Запустите:
+
+```bash
+TG_TOKEN=123456:ABC TG_CHAT_ID=42 go run ./cmd/smoketest
+```
+
+### Push (FCM)
+
+1. Создайте бесплатный тестовый проект в [Firebase Console](https://console.firebase.google.com/).
+2. Project Settings → Service accounts → сгенерируйте private key JSON.
+3. Токен устройства (`FCM_TOKEN`) получает мобильное приложение при регистрации.
+4. Запустите:
+
+```bash
+FCM_CREDENTIALS=./firebase-sa.json FCM_TOKEN=<токен-устройства> go run ./cmd/smoketest
+```
+
+Оффлайн-эмуляции FCM без сервис-аккаунта нет — нужен тестовый проект.
+
+### Email — реальный SMTP-провайдер
+
+```bash
+SMTP_HOST=smtp.gmail.com SMTP_PORT=587 SMTP_USER=you@gmail.com SMTP_PASS=<app-password> \
+MAIL_FROM=you@gmail.com MAIL_TO=you@gmail.com go run ./cmd/smoketest
+```
+
+Для Gmail нужен App Password (обычный пароль не подойдёт). Порт 587 = STARTTLS,
+его использует `net/smtp`. Для порта 465 (implicit TLS) стандартный `net/smtp`
+не годится — нужен `tls.Dial`.
+
+## Смоук-тест по каналам
+
+`cmd/smoketest` шлёт **одно сообщение в каждый настроенный канал по отдельности**
+и печатает результат каждого — сразу видно, какой канал жив, а какой фейлится:
+
+```
+✅ email    доставлено
+❌ telegram telegram send failed: ...
+✅ inapp    доставлено
+```
+
+Логика же приоритетов (fallback «первый успешный») покрыта юнит-тестами:
+`TestFallbackFirstSuccess`, `TestAllChannelsFail`.
+
+## Проверка приоритета каналов вручную
+
+Смоук-тест шлёт в каналы по одному. Чтобы руками убедиться в fallback, временно
+зарегистрируйте каналы в порядке приоритета и сломайте первый (например, укажите
+несуществующий SMTP_HOST) — сообщение должно уйти через следующий живой канал.

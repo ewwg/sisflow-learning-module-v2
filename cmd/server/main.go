@@ -49,6 +49,90 @@ type learningApp struct {
 	journals   map[string][]json.RawMessage
 }
 
+type coreAssignmentExecuteRequest struct {
+	AssignmentID     string `json:"assignment_id"`
+	AssignmentItemID string `json:"assignment_item_id"`
+	UserID           string `json:"user_id"`
+	SessionID        string `json:"session_id"`
+	CourseID         string `json:"course_id"`
+	CourseVersion    string `json:"course_version"`
+}
+
+// handleAssignmentExecute is the explicit Core -> SisFlow assignment hand-off.
+// Execution itself remains owned by the existing LearningRuntime.
+func (a *learningApp) handleAssignmentExecute(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", http.MethodPost)
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if a == nil || a.db == nil {
+		http.Error(w, "database is not configured", http.StatusServiceUnavailable)
+		return
+	}
+	var req coreAssignmentExecuteRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, "invalid JSON: "+err.Error(), http.StatusBadRequest)
+		return
+	}
+	for name, value := range map[string]string{
+		"assignment_id": req.AssignmentID, "assignment_item_id": req.AssignmentItemID,
+		"user_id": req.UserID, "session_id": req.SessionID,
+		"course_id": req.CourseID, "course_version": req.CourseVersion,
+	} {
+		if strings.TrimSpace(value) == "" {
+			http.Error(w, name+" is required", http.StatusBadRequest)
+			return
+		}
+	}
+	_, err := a.db.Exec(`
+		INSERT INTO public.sessions (id, session_type, user_id, status, metadata)
+		VALUES ($1, 'activity', $2, 'in_progress', jsonb_build_object(
+			'core_assignment_id', $3, 'core_assignment_item_id', $4
+		))
+		ON CONFLICT (id) DO NOTHING
+	`, req.SessionID, req.UserID, req.AssignmentID, req.AssignmentItemID)
+	if err != nil {
+		http.Error(w, "create assignment activity session: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+	// Delegate to the existing GET path so the same LearningRuntime, session
+	// restoration, journal and evidence synchronization code is used.
+	inner := httptest.NewRecorder()
+	innerReq := httptest.NewRequest(http.MethodGet, "/api/v1/learning/"+req.CourseID, nil)
+	innerReq.Header.Set("X-Session-Id", req.SessionID)
+	a.handleLearning(inner, innerReq)
+	if inner.Code < 200 || inner.Code >= 300 {
+		http.Error(w, "start SisFlow LearningRuntime: "+strings.TrimSpace(inner.Body.String()), inner.Code)
+		return
+	}
+	var opened struct {
+		Course struct {
+			ID      string `json:"id"`
+			Version string `json:"version"`
+		} `json:"course"`
+	}
+	if err := json.Unmarshal(inner.Body.Bytes(), &opened); err != nil {
+		http.Error(w, "decode opened course: "+err.Error(), http.StatusBadGateway)
+		return
+	}
+	if opened.Course.ID != req.CourseID || opened.Course.Version != req.CourseVersion {
+		http.Error(w, fmt.Sprintf("published course release mismatch: requested %s@%s, opened %s@%s", req.CourseID, req.CourseVersion, opened.Course.ID, opened.Course.Version), http.StatusConflict)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"accepted":           true,
+		"assignment_id":      req.AssignmentID,
+		"assignment_item_id": req.AssignmentItemID,
+		"execution": map[string]string{
+			"provider": "sisflow", "session_id": req.SessionID,
+			"course_id": opened.Course.ID, "course_version": opened.Course.Version,
+			"status": "started",
+		},
+	})
+}
+
 func main() {
 	cfg, err := config.Load()
 	if err != nil {
@@ -117,6 +201,7 @@ func main() {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/v1/learning/", app.handleLearning)
+	mux.HandleFunc("/api/v1/assignments/execute", app.handleAssignmentExecute)
 
 	mux.Handle(
 		"/api/v1/courses",

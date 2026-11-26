@@ -4,6 +4,7 @@ EXTRACTED/
 tmp/
 Backup/
 backup/
+GARBAGE/
 data/
 *.db
 *.db_

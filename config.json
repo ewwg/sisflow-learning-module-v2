@@ -1,5 +1,5 @@
 {
-  "addr": ":8080",
+  "addr": ":8081",
   "database_url": "postgres://postgres:postgres@localhost:5432/sisflow?sslmode=disable",
   "extracted_dir": "C:/Go/sisflow-learning-module-v2/EXTRACTED",
 
