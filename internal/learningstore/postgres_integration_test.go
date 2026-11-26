@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -82,11 +83,12 @@ func TestPostgresIntegrationAppendDuplicateAndRead(t *testing.T) {
 	defer db.Close()
 	ctx := context.Background()
 
-	first, err := repo.AppendHistory(ctx, sessionID, integrationEvent("event-1", "concept-it"))
+	event := integrationEvent("event-1", "concept-it")
+	first, err := repo.AppendHistory(ctx, sessionID, event)
 	if err != nil {
 		t.Fatal(err)
 	}
-	duplicate, err := repo.AppendHistory(ctx, sessionID, integrationEvent("event-1", "concept-it"))
+	duplicate, err := repo.AppendHistory(ctx, sessionID, event)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -99,6 +101,23 @@ func TestPostgresIntegrationAppendDuplicateAndRead(t *testing.T) {
 	}
 	if len(items) != 1 || items[0].Sequence != first.Sequence {
 		t.Fatalf("expected exactly one history record, got %+v", items)
+	}
+}
+
+func TestPostgresIntegrationRejectsConflictingEventIDReuse(t *testing.T) {
+	db, repo, sessionID, _, cleanup := openIntegrationRepository(t)
+	defer cleanup()
+	defer db.Close()
+	ctx := context.Background()
+
+	event := integrationEvent("event-conflict", "concept-it")
+	if _, err := repo.AppendHistory(ctx, sessionID, event); err != nil {
+		t.Fatal(err)
+	}
+	conflict := event
+	conflict.Payload = json.RawMessage(`{"observation":{"id":"forged"}}`)
+	if _, err := repo.AppendHistory(ctx, sessionID, conflict); !errors.Is(err, ErrHistoryConflict) {
+		t.Fatalf("conflicting EventID reuse error = %v, want ErrHistoryConflict", err)
 	}
 }
 

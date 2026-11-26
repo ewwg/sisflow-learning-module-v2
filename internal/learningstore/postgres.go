@@ -5,6 +5,7 @@
 package learningstore
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -15,8 +16,9 @@ import (
 )
 
 var (
-	ErrNotFound       = errors.New("learning state not found")
-	ErrInvalidSession = errors.New("invalid activity session")
+	ErrNotFound        = errors.New("learning state not found")
+	ErrInvalidSession  = errors.New("invalid activity session")
+	ErrHistoryConflict = errors.New("history event id already exists with different content")
 )
 
 type Repository struct{ db *sql.DB }
@@ -64,26 +66,6 @@ func validateObject(id, field string, payload json.RawMessage) error {
 	return nil
 }
 
-func (r *Repository) SaveConceptState(ctx context.Context, sessionID, conceptID string, state json.RawMessage, updatedAt time.Time) error {
-	if err := validateObject(conceptID, "concept_id", state); err != nil {
-		return err
-	}
-	userID, err := r.resolveUser(ctx, sessionID)
-	if err != nil {
-		return err
-	}
-	_, err = r.db.ExecContext(ctx, `
-        INSERT INTO public.learning_concept_states (user_id, concept_id, state, updated_at)
-        VALUES ($1, $2, $3::jsonb, $4)
-        ON CONFLICT (user_id, concept_id) DO UPDATE
-        SET state = EXCLUDED.state, updated_at = EXCLUDED.updated_at
-    `, userID, conceptID, []byte(state), updatedAt.UTC())
-	if err != nil {
-		return fmt.Errorf("save ConceptState: %w", err)
-	}
-	return nil
-}
-
 func (r *Repository) GetConceptState(ctx context.Context, sessionID, conceptID string) (json.RawMessage, error) {
 	userID, err := r.resolveUser(ctx, sessionID)
 	if err != nil {
@@ -100,29 +82,6 @@ func (r *Repository) GetConceptState(ctx context.Context, sessionID, conceptID s
 	return json.RawMessage(state), nil
 }
 
-func (r *Repository) SaveMechanicState(ctx context.Context, sessionID, conceptID, mechanicID string, state json.RawMessage, updatedAt time.Time) error {
-	if err := validateObject(conceptID, "concept_id", state); err != nil {
-		return err
-	}
-	if strings.TrimSpace(mechanicID) == "" {
-		return errors.New("mechanic_id is required")
-	}
-	userID, err := r.resolveUser(ctx, sessionID)
-	if err != nil {
-		return err
-	}
-	_, err = r.db.ExecContext(ctx, `
-        INSERT INTO public.learning_concept_mechanic_states (user_id, concept_id, mechanic_id, state, updated_at)
-        VALUES ($1, $2, $3, $4::jsonb, $5)
-        ON CONFLICT (user_id, concept_id, mechanic_id) DO UPDATE
-        SET state=EXCLUDED.state, updated_at=EXCLUDED.updated_at
-    `, userID, conceptID, mechanicID, []byte(state), updatedAt.UTC())
-	if err != nil {
-		return fmt.Errorf("save ConceptMechanicState: %w", err)
-	}
-	return nil
-}
-
 func (r *Repository) GetMechanicState(ctx context.Context, sessionID, conceptID, mechanicID string) (json.RawMessage, error) {
 	userID, err := r.resolveUser(ctx, sessionID)
 	if err != nil {
@@ -137,29 +96,6 @@ func (r *Repository) GetMechanicState(ctx context.Context, sessionID, conceptID,
 		return nil, fmt.Errorf("get ConceptMechanicState: %w", err)
 	}
 	return json.RawMessage(state), nil
-}
-
-func (r *Repository) SaveReviewState(ctx context.Context, sessionID, conceptID, evidenceID string, state json.RawMessage, updatedAt time.Time) error {
-	if err := validateObject(conceptID, "concept_id", state); err != nil {
-		return err
-	}
-	if strings.TrimSpace(evidenceID) == "" {
-		return errors.New("evidence_id is required")
-	}
-	userID, err := r.resolveUser(ctx, sessionID)
-	if err != nil {
-		return err
-	}
-	_, err = r.db.ExecContext(ctx, `
-        INSERT INTO public.learning_evidence_review_states (user_id, concept_id, evidence_id, state, updated_at)
-        VALUES ($1, $2, $3, $4::jsonb, $5)
-        ON CONFLICT (user_id, concept_id, evidence_id) DO UPDATE
-        SET state=EXCLUDED.state, updated_at=EXCLUDED.updated_at
-    `, userID, conceptID, evidenceID, []byte(state), updatedAt.UTC())
-	if err != nil {
-		return fmt.Errorf("save EvidenceReviewState: %w", err)
-	}
-	return nil
 }
 
 func (r *Repository) GetReviewState(ctx context.Context, sessionID, conceptID, evidenceID string) (json.RawMessage, error) {
@@ -192,6 +128,27 @@ type HistoryRecord struct {
 	Sequence int64 `json:"sequence"`
 }
 
+func canonicalJSON(raw json.RawMessage) ([]byte, error) {
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+	var value any
+	if err := decoder.Decode(&value); err != nil {
+		return nil, err
+	}
+	return json.Marshal(value)
+}
+
+func sameHistoryEvent(a, b HistoryEvent) bool {
+	if a.EventID != b.EventID || a.EventType != b.EventType ||
+		!a.OccurredAt.UTC().Equal(b.OccurredAt.UTC()) ||
+		a.ConceptID != b.ConceptID || a.EvidenceID != b.EvidenceID {
+		return false
+	}
+	left, leftErr := canonicalJSON(a.Payload)
+	right, rightErr := canonicalJSON(b.Payload)
+	return leftErr == nil && rightErr == nil && bytes.Equal(left, right)
+}
+
 // AppendHistory is idempotent by (user_id,event_id). A transaction-scoped
 // advisory lock serializes sequence assignment for one user and prevents gaps
 // caused by concurrent retries of the same event.
@@ -199,6 +156,10 @@ func (r *Repository) AppendHistory(ctx context.Context, sessionID string, event 
 	if strings.TrimSpace(event.EventID) == "" || strings.TrimSpace(event.EventType) == "" {
 		return HistoryRecord{}, errors.New("event_id and event_type are required")
 	}
+	if event.OccurredAt.IsZero() {
+		return HistoryRecord{}, errors.New("occurred_at is required")
+	}
+	event.OccurredAt = event.OccurredAt.UTC().Truncate(time.Microsecond)
 	if err := validateObject(event.EventID, "event_id", event.Payload); err != nil {
 		return HistoryRecord{}, err
 	}
@@ -219,6 +180,10 @@ func (r *Repository) AppendHistory(ctx context.Context, sessionID string, event 
         FROM public.learning_history_events WHERE user_id=$1 AND event_id=$2
     `, userID, event.EventID), event.EventID)
 	if err == nil {
+		existingEvent := existing.HistoryEvent
+		if !sameHistoryEvent(existingEvent, event) {
+			return HistoryRecord{}, fmt.Errorf("%w: %s", ErrHistoryConflict, event.EventID)
+		}
 		if err := tx.Commit(); err != nil {
 			return HistoryRecord{}, err
 		}

@@ -24,11 +24,8 @@ const maxLearningStateBody = 1 << 20 // 1 MiB
 // LearningStateRepository is the persistence boundary used by the HTTP API.
 // Ownership is resolved by the repository from the supplied activity session.
 type LearningStateRepository interface {
-	SaveConceptState(ctx context.Context, sessionID, conceptID string, state json.RawMessage, updatedAt time.Time) error
 	GetConceptState(ctx context.Context, sessionID, conceptID string) (json.RawMessage, error)
-	SaveMechanicState(ctx context.Context, sessionID, conceptID, mechanicID string, state json.RawMessage, updatedAt time.Time) error
 	GetMechanicState(ctx context.Context, sessionID, conceptID, mechanicID string) (json.RawMessage, error)
-	SaveReviewState(ctx context.Context, sessionID, conceptID, evidenceID string, state json.RawMessage, updatedAt time.Time) error
 	GetReviewState(ctx context.Context, sessionID, conceptID, evidenceID string) (json.RawMessage, error)
 	AppendHistory(ctx context.Context, sessionID string, event learningstore.HistoryEvent) (learningstore.HistoryRecord, error)
 	ListHistory(ctx context.Context, sessionID string, afterSequence int64, limit int) ([]learningstore.HistoryRecord, error)
@@ -48,11 +45,6 @@ type LearningStateHandler struct {
 	SkillPolicies  []skilllevel.SkillPolicy
 	MappingVersion string
 	ContentBundles map[string]rotation.ContentBundle
-}
-
-type stateRequest struct {
-	State     json.RawMessage `json:"state"`
-	UpdatedAt time.Time       `json:"updated_at"`
 }
 
 func (h *LearningStateHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -353,150 +345,64 @@ func (h *LearningStateHandler) handleSkills(w http.ResponseWriter, r *http.Reque
 }
 
 func (h *LearningStateHandler) handleConcept(w http.ResponseWriter, r *http.Request, sessionID, conceptID string) {
-	switch r.Method {
-	case http.MethodGet:
-		state, err := h.Repository.GetConceptState(r.Context(), sessionID, conceptID)
-		if errors.Is(err, learningstore.ErrNotFound) {
-			http.NotFound(w, r)
-			return
-		}
-		if err != nil {
-			writeLearningStoreError(w, err, "load ConceptState")
-			return
-		}
-		writeLearningJSON(w, http.StatusOK, map[string]any{"concept_id": conceptID, "state": state})
-	case http.MethodPut, http.MethodPost:
-		var req stateRequest
-		if !decodeLearningJSON(w, r, &req) {
-			return
-		}
-		if !validJSONObject(req.State) {
-			http.Error(w, "state must be a JSON object", http.StatusBadRequest)
-			return
-		}
-		if req.UpdatedAt.IsZero() {
-			req.UpdatedAt = time.Now().UTC()
-		}
-		if err := h.Repository.SaveConceptState(r.Context(), sessionID, conceptID, req.State, req.UpdatedAt); err != nil {
-			writeLearningStoreError(w, err, "save ConceptState")
-			return
-		}
-		writeLearningJSON(w, http.StatusOK, map[string]any{"ok": true, "concept_id": conceptID, "updated_at": req.UpdatedAt.UTC()})
-	default:
-		w.Header().Set("Allow", "GET, POST, PUT")
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+	if r.Method != http.MethodGet {
+		w.Header().Set("Allow", http.MethodGet)
+		http.Error(w, "ConceptState is a derived projection and cannot be written through the API", http.StatusMethodNotAllowed)
+		return
 	}
+	state, err := h.Repository.GetConceptState(r.Context(), sessionID, conceptID)
+	if errors.Is(err, learningstore.ErrNotFound) {
+		http.NotFound(w, r)
+		return
+	}
+	if err != nil {
+		writeLearningStoreError(w, err, "load ConceptState")
+		return
+	}
+	writeLearningJSON(w, http.StatusOK, map[string]any{"concept_id": conceptID, "state": state})
 }
 
 func (h *LearningStateHandler) handleMechanic(w http.ResponseWriter, r *http.Request, sessionID, conceptID, mechanicID string) {
-	if r.Method == http.MethodGet {
-		state, err := h.Repository.GetMechanicState(r.Context(), sessionID, conceptID, mechanicID)
-		if errors.Is(err, learningstore.ErrNotFound) {
-			http.NotFound(w, r)
-			return
-		}
-		if err != nil {
-			writeLearningStoreError(w, err, "load ConceptMechanicState")
-			return
-		}
-		writeLearningJSON(w, http.StatusOK, map[string]any{"concept_id": conceptID, "mechanic_id": mechanicID, "state": state})
+	if r.Method != http.MethodGet {
+		w.Header().Set("Allow", http.MethodGet)
+		http.Error(w, "ConceptMechanicState is a derived projection and cannot be written through the API", http.StatusMethodNotAllowed)
 		return
 	}
-	if r.Method != http.MethodPut && r.Method != http.MethodPost {
-		w.Header().Set("Allow", "GET, POST, PUT")
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+	state, err := h.Repository.GetMechanicState(r.Context(), sessionID, conceptID, mechanicID)
+	if errors.Is(err, learningstore.ErrNotFound) {
+		http.NotFound(w, r)
 		return
 	}
-	var req stateRequest
-	if !decodeLearningJSON(w, r, &req) {
+	if err != nil {
+		writeLearningStoreError(w, err, "load ConceptMechanicState")
 		return
 	}
-	if !validJSONObject(req.State) {
-		http.Error(w, "state must be a JSON object", http.StatusBadRequest)
-		return
-	}
-	if req.UpdatedAt.IsZero() {
-		req.UpdatedAt = time.Now().UTC()
-	}
-	if err := h.Repository.SaveMechanicState(r.Context(), sessionID, conceptID, mechanicID, req.State, req.UpdatedAt); err != nil {
-		writeLearningStoreError(w, err, "save ConceptMechanicState")
-		return
-	}
-	writeLearningJSON(w, http.StatusOK, map[string]any{"ok": true, "concept_id": conceptID, "mechanic_id": mechanicID, "updated_at": req.UpdatedAt.UTC()})
+	writeLearningJSON(w, http.StatusOK, map[string]any{"concept_id": conceptID, "mechanic_id": mechanicID, "state": state})
 }
 
 func (h *LearningStateHandler) handleReview(w http.ResponseWriter, r *http.Request, sessionID, conceptID, evidenceID string) {
-	switch r.Method {
-	case http.MethodGet:
-		state, err := h.Repository.GetReviewState(r.Context(), sessionID, conceptID, evidenceID)
-		if errors.Is(err, learningstore.ErrNotFound) {
-			http.NotFound(w, r)
-			return
-		}
-		if err != nil {
-			writeLearningStoreError(w, err, "load EvidenceReviewState")
-			return
-		}
-		writeLearningJSON(w, http.StatusOK, map[string]any{"concept_id": conceptID, "evidence_id": evidenceID, "state": state})
-	case http.MethodPut, http.MethodPost:
-		var req stateRequest
-		if !decodeLearningJSON(w, r, &req) {
-			return
-		}
-		if !validJSONObject(req.State) {
-			http.Error(w, "state must be a JSON object", http.StatusBadRequest)
-			return
-		}
-		if req.UpdatedAt.IsZero() {
-			req.UpdatedAt = time.Now().UTC()
-		}
-		if err := h.Repository.SaveReviewState(r.Context(), sessionID, conceptID, evidenceID, req.State, req.UpdatedAt); err != nil {
-			writeLearningStoreError(w, err, "save EvidenceReviewState")
-			return
-		}
-		writeLearningJSON(w, http.StatusOK, map[string]any{"ok": true, "concept_id": conceptID, "evidence_id": evidenceID, "updated_at": req.UpdatedAt.UTC()})
-	default:
-		w.Header().Set("Allow", "GET, POST, PUT")
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+	if r.Method != http.MethodGet {
+		w.Header().Set("Allow", http.MethodGet)
+		http.Error(w, "EvidenceReviewState is a derived projection and cannot be written through the API", http.StatusMethodNotAllowed)
+		return
 	}
-}
-
-type historyAppendRequest struct {
-	EventID    string          `json:"event_id"`
-	EventType  string          `json:"event_type"`
-	OccurredAt time.Time       `json:"occurred_at"`
-	ConceptID  string          `json:"concept_id"`
-	EvidenceID string          `json:"evidence_id"`
-	Payload    json.RawMessage `json:"payload"`
+	state, err := h.Repository.GetReviewState(r.Context(), sessionID, conceptID, evidenceID)
+	if errors.Is(err, learningstore.ErrNotFound) {
+		http.NotFound(w, r)
+		return
+	}
+	if err != nil {
+		writeLearningStoreError(w, err, "load EvidenceReviewState")
+		return
+	}
+	writeLearningJSON(w, http.StatusOK, map[string]any{"concept_id": conceptID, "evidence_id": evidenceID, "state": state})
 }
 
 func (h *LearningStateHandler) handleHistory(w http.ResponseWriter, r *http.Request, sessionID string) {
 	switch r.Method {
 	case http.MethodPost:
-		var req historyAppendRequest
-		if !decodeLearningJSON(w, r, &req) {
-			return
-		}
-		if strings.TrimSpace(req.EventID) == "" || strings.TrimSpace(req.EventType) == "" {
-			http.Error(w, "event_id and event_type are required", http.StatusBadRequest)
-			return
-		}
-		if len(req.Payload) == 0 {
-			req.Payload = json.RawMessage(`{}`)
-		}
-		if !validJSONObject(req.Payload) {
-			http.Error(w, "payload must be a JSON object", http.StatusBadRequest)
-			return
-		}
-		if req.OccurredAt.IsZero() {
-			req.OccurredAt = time.Now().UTC()
-		}
-		record, err := h.Repository.AppendHistory(r.Context(), sessionID, learningstore.HistoryEvent{EventID: req.EventID, EventType: req.EventType, OccurredAt: req.OccurredAt, ConceptID: req.ConceptID, EvidenceID: req.EvidenceID, Payload: req.Payload})
-		if err != nil {
-			writeLearningStoreError(w, err, "append learning history")
-			return
-		}
-		writeLearningJSON(w, http.StatusCreated, record)
+		w.Header().Set("Allow", http.MethodGet)
+		http.Error(w, "History is append-only and events can only be written by trusted server workflows", http.StatusMethodNotAllowed)
 	case http.MethodGet:
 		after := int64(0)
 		if raw := r.URL.Query().Get("after_sequence"); raw != "" {
@@ -523,7 +429,7 @@ func (h *LearningStateHandler) handleHistory(w http.ResponseWriter, r *http.Requ
 		}
 		writeLearningJSON(w, http.StatusOK, map[string]any{"events": events, "after_sequence": after, "limit": limit})
 	default:
-		w.Header().Set("Allow", "GET, POST")
+		w.Header().Set("Allow", http.MethodGet)
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 	}
 }
@@ -558,6 +464,10 @@ func writeLearningJSON(w http.ResponseWriter, status int, value any) {
 func writeLearningStoreError(w http.ResponseWriter, err error, operation string) {
 	if errors.Is(err, learningstore.ErrInvalidSession) {
 		http.Error(w, "unknown or invalid activity session", http.StatusBadRequest)
+		return
+	}
+	if errors.Is(err, learningstore.ErrHistoryConflict) {
+		http.Error(w, "event_id already exists with different event content", http.StatusConflict)
 		return
 	}
 	http.Error(w, operation, http.StatusInternalServerError)

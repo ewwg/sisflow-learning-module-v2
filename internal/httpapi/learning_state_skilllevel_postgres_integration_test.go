@@ -55,8 +55,10 @@ func TestPostgresIntegrationLearningStateSkillsEndpoint(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := repo.SaveConceptState(ctx, sessionID, "skirt_silhouette_identification", state, time.Now().UTC()); err != nil {
-		t.Fatalf("persist ConceptState: %v", err)
+	if err := repo.ProjectConceptState(ctx, sessionID, "skirt_silhouette_identification", func(_ []learningstore.HistoryRecord) (json.RawMessage, time.Time, error) {
+		return state, time.Now().UTC(), nil
+	}); err != nil {
+		t.Fatalf("project ConceptState: %v", err)
 	}
 
 	h := &LearningStateHandler{Repository: repo, SkillMappings: []skilllevel.Mapping{{
