@@ -689,6 +689,14 @@ func (a *learningApp) handleLearning(w http.ResponseWriter, r *http.Request) {
 				})
 			} else {
 				report.ComponentTelemetry = componentEvents
+				analysisEvents := make([]photoanalysis.Event, 0, len(componentEvents))
+				for _, event := range componentEvents {
+					encoded, marshalErr := json.Marshal(event.Payload)
+					if marshalErr == nil {
+						analysisEvents = append(analysisEvents, photoanalysis.Event{Type: event.Type, Payload: encoded})
+					}
+				}
+				report.ExerciseMetrics = photoanalysis.ExerciseTelemetryMetrics(analysisEvents)
 				report.ExerciseAttemptCorrelations = buildExerciseAttemptCorrelations(report.Timeline, componentEvents)
 				report.BehaviorAdaptations = buildBehaviorAdaptations(report.Timeline, componentEvents)
 				report.PhotoChoiceAttempts = attempts

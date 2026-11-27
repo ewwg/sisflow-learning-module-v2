@@ -21,6 +21,13 @@ type learningVariant struct {
 	} `json:"payload"`
 }
 
+type learningCapability struct {
+	MechanicID     string `json:"mechanic_id"`
+	EvidenceID     string `json:"evidence_id"`
+	MaxLevel       int    `json:"max_level"`
+	EvaluationMode string `json:"evaluation_mode"`
+}
+
 type courseLearningEnvelope struct {
 	Course struct {
 		ID string `json:"id"`
@@ -48,6 +55,7 @@ func ValidateLearningBindings(contentRoot, courseConfigPath string) error {
 	}
 	concepts := map[string]map[string]struct{}{}
 	catalog := map[string]learningVariant{}
+	capabilities := map[string]learningCapability{}
 	for _, entry := range entries {
 		if entry.IsDir() || !strings.EqualFold(filepath.Ext(entry.Name()), ".json") {
 			continue
@@ -66,7 +74,8 @@ func ValidateLearningBindings(contentRoot, courseConfigPath string) error {
 					} `json:"evidence"`
 				} `json:"definition"`
 			} `json:"concepts"`
-			Variants []learningVariant `json:"variants"`
+			Variants     []learningVariant    `json:"variants"`
+			Capabilities []learningCapability `json:"capabilities"`
 		}
 		if err := json.Unmarshal(data, &raw); err != nil {
 			return fmt.Errorf("decode learning catalog %q: %w", path, err)
@@ -80,6 +89,13 @@ func ValidateLearningBindings(contentRoot, courseConfigPath string) error {
 		}
 		for _, v := range raw.Variants {
 			catalog[v.ID] = v
+		}
+		for _, capability := range raw.Capabilities {
+			key := capability.MechanicID + "\x00" + capability.EvidenceID
+			if _, exists := capabilities[key]; exists {
+				return fmt.Errorf("learning content %q has duplicate capability for mechanic %q and evidence %q", path, capability.MechanicID, capability.EvidenceID)
+			}
+			capabilities[key] = capability
 		}
 	}
 	data, err := os.ReadFile(courseConfigPath)
@@ -123,6 +139,13 @@ func ValidateLearningBindings(contentRoot, courseConfigPath string) error {
 		variant := v
 		if variant.Status != "published" || variant.ConceptID != b.ConceptID || variant.TargetEvidence != b.EvidenceID || variant.TargetLevel != b.TargetLevel || variant.MechanicID != b.MechanicID || variant.Payload.CourseID != course.Course.ID || variant.Payload.ExerciseID != exerciseID {
 			return fmt.Errorf("course %q exercise %q learning binding does not match published Variant %q", course.Course.ID, exerciseID, b.VariantID)
+		}
+		capability, ok := capabilities[b.MechanicID+"\x00"+b.EvidenceID]
+		if !ok || capability.MaxLevel < b.TargetLevel {
+			return fmt.Errorf("course %q exercise %q has no MechanicCapability for mechanic %q and evidence %q at level %d", course.Course.ID, exerciseID, b.MechanicID, b.EvidenceID, b.TargetLevel)
+		}
+		if capability.EvaluationMode != b.EvaluationMode {
+			return fmt.Errorf("course %q exercise %q evaluation_mode %q does not match MechanicCapability mode %q", course.Course.ID, exerciseID, b.EvaluationMode, capability.EvaluationMode)
 		}
 		if seenVariants[b.VariantID] {
 			return fmt.Errorf("course %q binds Variant %q more than once", course.Course.ID, b.VariantID)

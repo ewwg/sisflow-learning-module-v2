@@ -23,6 +23,7 @@ type LearningReport struct {
 	ComponentTelemetry          []LearningReportEvent `json:"componentTelemetry"`
 	ExerciseAttemptCorrelations []map[string]any      `json:"exerciseAttemptCorrelations"`
 	PhotoChoiceAttempts         []map[string]any      `json:"photoChoiceAttempts"`
+	ExerciseMetrics             map[string]any        `json:"exerciseMetrics"`
 	BehaviorAdaptations         []map[string]any      `json:"behaviorAdaptations"`
 	Diagnostics                 []ReportDiagnostic    `json:"diagnostics"`
 }
@@ -94,6 +95,7 @@ func (r *LearningRuntime) LearningReport() LearningReport {
 		ComponentTelemetry:          []LearningReportEvent{},
 		ExerciseAttemptCorrelations: []map[string]any{},
 		PhotoChoiceAttempts:         []map[string]any{},
+		ExerciseMetrics:             map[string]any{},
 		BehaviorAdaptations:         []map[string]any{},
 		Diagnostics:                 []ReportDiagnostic{},
 	}
