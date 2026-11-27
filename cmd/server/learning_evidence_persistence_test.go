@@ -174,3 +174,43 @@ func TestPersistEvidenceObservationCandidateRejectsConflictingReplay(t *testing.
 		t.Fatalf("conflicting replay must not append additional History events, got %d", len(repo.events))
 	}
 }
+
+
+func TestPersistEvidenceObservationCandidatePreservesPartialFSRSGrade(t *testing.T) {
+	createdAt := time.Date(2026, 11, 27, 10, 0, 0, 123456000, time.UTC)
+	makeEvent := func(grade int) learningruntime.Event {
+		return learningruntime.Event{
+			Type: "evidence_observation_candidate",
+			Payload: map[string]any{
+				"valid": true, "evaluation_mode": "backend", "review_grade": grade,
+				"observation": map[string]any{
+					"id": "observation:partial-attempt", "concept_id": "concept-a", "evidence_id": "evidence-a",
+					"variant_id": "variant-a", "attempt_id": "partial-attempt", "target_level": 2,
+					"observed_level": 0, "success": false, "created_at": createdAt.Format(time.RFC3339Nano),
+				},
+			},
+		}
+	}
+
+	repo := &memoryEvidenceHistory{}
+	if err := persistEvidenceObservationCandidates(context.Background(), repo, "activity-1", []learningruntime.Event{makeEvent(2)}); err != nil {
+		t.Fatal(err)
+	}
+	review := repo.events["srs-review:partial-attempt"]
+	var payload struct { Grade int `json:"grade"` }
+	if err := json.Unmarshal(review.Payload, &payload); err != nil {
+		t.Fatal(err)
+	}
+	if review.EventType != "srs_review_recorded" || payload.Grade != 2 {
+		t.Fatalf("partial credit must persist FSRS Hard (2), got event=%+v grade=%d", review, payload.Grade)
+	}
+
+	// Same attempt/observation with a different review grade is a conflicting
+	// replay and must not silently overwrite the immutable SRS event.
+	if err := persistEvidenceObservationCandidates(context.Background(), repo, "activity-1", []learningruntime.Event{makeEvent(1)}); err == nil {
+		t.Fatal("expected replay with a conflicting FSRS grade to fail")
+	}
+	if len(repo.events) != 2 {
+		t.Fatalf("conflicting SRS replay must not append events, got %d", len(repo.events))
+	}
+}
