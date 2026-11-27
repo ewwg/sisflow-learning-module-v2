@@ -123,8 +123,14 @@ func persistEvidenceObservationCandidates(
 		if err != nil {
 			return fmt.Errorf("append EvidenceObservation %q: %w", eventID, err)
 		}
+		var persistedPayload struct {
+			Observation candidateObservation `json:"observation"`
+		}
+		payloadMatches := json.Unmarshal(observationRecord.Payload, &persistedPayload) == nil &&
+			equivalentCandidateObservation(persistedPayload.Observation, observation)
 		if observationRecord.EventID != eventID || observationRecord.EventType != "evidence_observation_recorded" ||
-			observationRecord.ConceptID != observation.ConceptID || observationRecord.EvidenceID != observation.EvidenceID {
+			observationRecord.ConceptID != observation.ConceptID || observationRecord.EvidenceID != observation.EvidenceID ||
+			!observationRecord.OccurredAt.Equal(observation.CreatedAt) || !payloadMatches {
 			return fmt.Errorf("History event_id %q already exists with a different EvidenceObservation", eventID)
 		}
 		gradePayload, err := json.Marshal(map[string]any{"grade": reviewGrade})
@@ -149,6 +155,13 @@ func persistEvidenceObservationCandidates(
 		}
 	}
 	return nil
+}
+
+func equivalentCandidateObservation(a, b candidateObservation) bool {
+	return a.ID == b.ID && a.ConceptID == b.ConceptID && a.EvidenceID == b.EvidenceID &&
+		a.VariantID == b.VariantID && a.AttemptID == b.AttemptID &&
+		a.TargetLevel == b.TargetLevel && a.ObservedLevel == b.ObservedLevel &&
+		a.Success == b.Success && a.CreatedAt.Equal(b.CreatedAt)
 }
 
 func (a *learningApp) syncLearningEvidenceObservations(ctx context.Context, sessionID string, rt *learningruntime.LearningRuntime) error {

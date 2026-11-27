@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"testing"
+	"time"
 )
 
 func TestEvaluateCarriesExplicitLearningEvidenceBinding(t *testing.T) {
@@ -75,5 +76,56 @@ func TestReviewGradeForEvaluationUsesOnlyObjectiveOutcome(t *testing.T) {
 				t.Fatalf("reviewGradeForEvaluation()=%d, want %d", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestEvidenceObservationCandidateMapsSuccessFailureAndPartialSeparately(t *testing.T) {
+	binding := &LearningEvidenceBinding{
+		ConceptID: "concept-a", EvidenceID: "evidence-a", VariantID: "variant-a",
+		TargetLevel: 2, MechanicID: "multi_choice", EvaluationMode: "backend",
+	}
+	submittedAt := time.Date(2026, 11, 27, 10, 30, 0, 123456789, time.FixedZone("test", 2*60*60))
+	cases := []struct {
+		name        string
+		evaluation  Evaluation
+		wantLevel   int
+		wantSuccess bool
+		wantReview  int
+	}{
+		{name: "success", evaluation: Evaluation{Learning: binding, AttemptID: "success-1", SubmittedAt: submittedAt, Correct: true}, wantLevel: 2, wantSuccess: true, wantReview: 3},
+		{name: "failure", evaluation: Evaluation{Learning: binding, AttemptID: "failure-1", SubmittedAt: submittedAt}, wantLevel: 0, wantSuccess: false, wantReview: 1},
+		{name: "partial", evaluation: Evaluation{Learning: binding, AttemptID: "partial-1", SubmittedAt: submittedAt, PartialCredit: 0.5, Result: EvaluationPartial}, wantLevel: 0, wantSuccess: false, wantReview: 2},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			candidate := buildEvidenceObservationCandidate(tc.evaluation)
+			if candidate == nil || candidate["valid"] != true || candidate["evaluation_mode"] != "backend" {
+				t.Fatalf("unexpected candidate envelope: %#v", candidate)
+			}
+			if candidate["review_grade"] != tc.wantReview {
+				t.Fatalf("review_grade=%v, want %d", candidate["review_grade"], tc.wantReview)
+			}
+			observation, ok := candidate["observation"].(map[string]any)
+			if !ok {
+				t.Fatalf("observation has unexpected type: %#v", candidate["observation"])
+			}
+			if observation["observed_level"] != tc.wantLevel || observation["success"] != tc.wantSuccess {
+				t.Fatalf("observation outcome level=%v success=%v, want level=%d success=%v", observation["observed_level"], observation["success"], tc.wantLevel, tc.wantSuccess)
+			}
+			if observation["attempt_id"] != tc.evaluation.AttemptID || observation["target_level"] != 2 {
+				t.Fatalf("observation identity/target mismatch: %#v", observation)
+			}
+			createdAt, ok := observation["created_at"].(string)
+			if !ok {
+				t.Fatalf("created_at has unexpected type: %#v", observation["created_at"])
+			}
+			parsed, err := time.Parse(time.RFC3339Nano, createdAt)
+			if err != nil || !parsed.Equal(submittedAt) {
+				t.Fatalf("created_at=%q parsed=%v err=%v, want %v", createdAt, parsed, err, submittedAt)
+			}
+		})
+	}
+	if candidate := buildEvidenceObservationCandidate(Evaluation{AttemptID: "no-binding"}); candidate != nil {
+		t.Fatalf("unbound evaluation must not create EvidenceObservation: %#v", candidate)
 	}
 }

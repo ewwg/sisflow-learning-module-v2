@@ -147,3 +147,30 @@ func TestPersistEvidenceObservationCandidateCanBeReplayed(t *testing.T) {
 		t.Fatalf("replay must leave exactly one observation and one SRS event, got %d", len(repo.events))
 	}
 }
+
+func TestPersistEvidenceObservationCandidateRejectsConflictingReplay(t *testing.T) {
+	createdAt := time.Date(2026, 11, 18, 17, 0, 0, 0, time.UTC)
+	makeEvent := func(attemptID string) learningruntime.Event {
+		return learningruntime.Event{
+			Type: "evidence_observation_candidate",
+			Payload: map[string]any{
+				"valid": true, "evaluation_mode": "backend",
+				"observation": map[string]any{
+					"id": "observation:stable-id", "concept_id": "concept-a", "evidence_id": "evidence-a",
+					"variant_id": "variant-a", "attempt_id": attemptID, "target_level": 1,
+					"observed_level": 1, "success": true, "created_at": createdAt.Format(time.RFC3339Nano),
+				},
+			},
+		}
+	}
+	repo := &memoryEvidenceHistory{}
+	if err := persistEvidenceObservationCandidates(context.Background(), repo, "activity-1", []learningruntime.Event{makeEvent("attempt-1")}); err != nil {
+		t.Fatal(err)
+	}
+	if err := persistEvidenceObservationCandidates(context.Background(), repo, "activity-1", []learningruntime.Event{makeEvent("attempt-2")}); err == nil {
+		t.Fatal("expected replay with the same observation ID and different attempt to fail")
+	}
+	if len(repo.events) != 2 {
+		t.Fatalf("conflicting replay must not append additional History events, got %d", len(repo.events))
+	}
+}

@@ -369,30 +369,8 @@ func (r *LearningRuntime) handleSubmit(
 		})
 		// Evaluate returning nil error means the submission is valid. A wrong
 		// answer is still a valid failed observation with observed_level = 0.
-		if binding := evaluation.Learning; binding != nil {
-			observedLevel := 0
-			if evaluation.Correct {
-				observedLevel = binding.TargetLevel
-			}
-			reviewGrade := reviewGradeForEvaluation(evaluation)
-			observation := map[string]any{
-				"id":             "observation:" + evaluation.AttemptID,
-				"concept_id":     binding.ConceptID,
-				"evidence_id":    binding.EvidenceID,
-				"variant_id":     binding.VariantID,
-				"attempt_id":     evaluation.AttemptID,
-				"target_level":   binding.TargetLevel,
-				"observed_level": observedLevel,
-				"success":        evaluation.Correct,
-				"created_at":     submittedAt.UTC().Format(time.RFC3339Nano),
-			}
-			r.Metrics.LogEvent("evidence_observation_candidate", unit.ID, map[string]any{
-				"valid":           true,
-				"evaluation_mode": binding.EvaluationMode,
-				"review_grade":    reviewGrade,
-				"mechanic_id":     binding.MechanicID,
-				"observation":     observation,
-			})
+		if candidate := buildEvidenceObservationCandidate(evaluation); candidate != nil {
+			r.Metrics.LogEvent("evidence_observation_candidate", unit.ID, candidate)
 		}
 		r.Metrics.LogEvent("attempt_completed", unit.ID, map[string]any{
 			"attemptId":       evaluation.AttemptID,
@@ -431,6 +409,38 @@ func (r *LearningRuntime) handleSubmit(
 		Action: ActionSubmit,
 		Submit: true,
 	}, nil
+}
+
+// buildEvidenceObservationCandidate translates one evaluated attempt into the
+// canonical binary EvidenceObservation plus its independent FSRS review grade.
+// Partial credit remains a failed Evidence observation (level 0), while its
+// review grade is Hard; it must not be silently promoted to mastery.
+func buildEvidenceObservationCandidate(evaluation Evaluation) map[string]any {
+	binding := evaluation.Learning
+	if binding == nil {
+		return nil
+	}
+	observedLevel := 0
+	if evaluation.Correct {
+		observedLevel = binding.TargetLevel
+	}
+	return map[string]any{
+		"valid":           true,
+		"evaluation_mode": binding.EvaluationMode,
+		"review_grade":    reviewGradeForEvaluation(evaluation),
+		"mechanic_id":     binding.MechanicID,
+		"observation": map[string]any{
+			"id":             "observation:" + evaluation.AttemptID,
+			"concept_id":     binding.ConceptID,
+			"evidence_id":    binding.EvidenceID,
+			"variant_id":     binding.VariantID,
+			"attempt_id":     evaluation.AttemptID,
+			"target_level":   binding.TargetLevel,
+			"observed_level": observedLevel,
+			"success":        evaluation.Correct,
+			"created_at":     evaluation.SubmittedAt.UTC().Format(time.RFC3339Nano),
+		},
+	}
 }
 
 // reviewGradeForEvaluation maps objective backend outcomes to the FSRS grade
