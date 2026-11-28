@@ -43,6 +43,7 @@ type learningApp struct {
 	behaviorPolicy      learningruntime.BehaviorPolicy
 	concepts            map[string]mastery.Concept
 	stabilityWindowSize int
+	notificationService notifications.Service
 
 	mu         sync.Mutex
 	sessions   map[string]*learningruntime.Session
@@ -185,10 +186,26 @@ func main() {
 		log.Printf("media: in-memory")
 	}
 
+	// ─── Notifications ─────────────────────────────────
+
+	notificationService, err := notifications.InitService(context.Background(), cfg.Notifications, db)
+	if err != nil {
+		log.Fatalf("initialize notification service: %v", err)
+	}
+	if db != nil {
+		retryWorker := notificationService.NewRetryWorker("sisflow-notifications")
+		go func() {
+			if err := retryWorker.Run(context.Background()); err != nil && err != context.Canceled {
+				log.Printf("notification retry worker stopped: %v", err)
+			}
+		}()
+	}
+
 	// ─── App ──────────────────────────────────────────
 
 	app := &learningApp{
 		db:                  db,
+		notificationService: notificationService,
 		resources:           cfg.Store,
 		registry:            cfg.Registry,
 		materials:           materials,

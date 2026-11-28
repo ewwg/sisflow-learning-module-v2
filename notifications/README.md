@@ -112,8 +112,9 @@ MAIL_FROM=you@gmail.com MAIL_TO=you@gmail.com go run ./cmd/smoketest
 
 ## Physical notification storage (Stage 7)
 
-The notification policy is intentionally not part of this package yet. This layer
-only persists notifications and per-channel delivery state.
+Notification delivery behavior is controlled by the shared application `config.json`
+through the `notifications` object. The policy is loaded at startup and applied by
+`MultiChannelService`; it does not change the durable notification schema.
 
 For an existing PostgreSQL database, apply migrations `001_notification_physical_layer.sql` and `002_notification_retry_worker.sql` in order before starting the updated server. For example: `psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f notifications/migrations/001_notification_physical_layer.sql` followed by `psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f notifications/migrations/002_notification_retry_worker.sql`. The migration preserves the legacy `notifications.user_id BIGINT` column and existing rows. It adds a textual `recipient_key` for the current SisFlow identity (e.g. `local-user`), event idempotency, read state, and the delivery ledger. For a fresh database, `schema.sql` contains
 the complete physical schema.
@@ -149,3 +150,42 @@ go func() {
 ```
 
 `RunOnce` is available for controlled runs and integration tests. Failed deliveries use capped exponential backoff (default 30 seconds, maximum 30 minutes); `max_attempts` defaults to 8. Expired processing leases are reclaimed after a worker crash. PostgreSQL `FOR UPDATE SKIP LOCKED` prevents concurrent workers from claiming the same due row, and `claimed_by` prevents a stale worker from finalizing a lease that has since been reclaimed.
+
+
+## Notification policy (Stage 7.3)
+
+The shared `config.json` can define notification providers and delivery policy:
+
+```json
+{
+  "notifications": {
+    "email": {
+      "host": "localhost",
+      "port": 1025,
+      "from": "noreply@example.com"
+    },
+    "telegram": {
+      "token": ""
+    },
+    "push": {
+      "credentials_path": ""
+    },
+    "policy": {
+      "mode": "fallback",
+      "channels": ["email", "telegram", "inapp"]
+    }
+  }
+}
+```
+
+`policy.mode` accepts:
+
+- `fallback` — try channels in the configured order and stop after the first success.
+- `all` — attempt every configured channel; report provider or missing-sender errors
+  after all attempts have completed.
+
+`policy.channels` is optional. When omitted or empty, the service uses the
+`channels` supplied in each `Message`. When present, it is the application-wide
+channel order and replaces `Message.Channels`. Invalid modes fail application
+startup instead of silently selecting a default. In-App is registered only when
+PostgreSQL is configured.

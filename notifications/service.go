@@ -3,6 +3,7 @@ package notifications
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"log"
 	"strings"
@@ -12,11 +13,13 @@ import (
 type MultiChannelService struct {
 	senders map[Channel]Sender
 	store   *Store
+	policy  PolicyConfig
 }
 
 func NewService() *MultiChannelService {
 	return &MultiChannelService{
 		senders: make(map[Channel]Sender),
+		policy:  PolicyConfig{Mode: "fallback"},
 	}
 }
 
@@ -28,16 +31,45 @@ func (s *MultiChannelService) SetStore(db *sql.DB) {
 	s.store = NewStore(db)
 }
 
+// SetPolicy validates and installs the runtime delivery policy.
+func (s *MultiChannelService) SetPolicy(policy PolicyConfig) error {
+	normalized, err := policy.normalized()
+	if err != nil {
+		return err
+	}
+	s.policy = normalized
+	return nil
+}
+
 // Регистрация отправителя
 func (s *MultiChannelService) Register(sender Sender) {
+	if sender == nil {
+		return
+	}
 	s.senders[sender.Channel()] = sender
 }
 
-// Отправка с приоритетами каналов
+// Send persists one notification, then applies the configured delivery policy.
 func (s *MultiChannelService) Send(ctx context.Context, msg Message) error {
-	if len(msg.Channels) == 0 {
-		return fmt.Errorf("no channels specified")
+	if s == nil {
+		return fmt.Errorf("notification service is nil")
 	}
+	channels := msg.Channels
+	if len(s.policy.Channels) > 0 {
+		channels = s.policy.Channels
+	}
+	if len(channels) == 0 {
+		return fmt.Errorf("no channels specified by message or notification policy")
+	}
+
+	mode := s.policy.Mode
+	if mode == "" {
+		mode = "fallback"
+	}
+	if mode != "fallback" && mode != "all" {
+		return fmt.Errorf("unsupported notification policy mode %q", mode)
+	}
+
 	if s.store != nil {
 		userKey := strings.TrimSpace(msg.UserKey)
 		if userKey == "" {
@@ -55,18 +87,22 @@ func (s *MultiChannelService) Send(ctx context.Context, msg Message) error {
 			return fmt.Errorf("persist notification: %w", err)
 		}
 		// A repeated source event must not dispatch the same notification again.
-		// Failed deliveries will be retried by the durable delivery worker.
 		if !inserted {
 			return nil
 		}
 		msg.NotificationID = notification.ID
 	}
 
-	var lastErr error
-	for _, channel := range msg.Channels {
+	var deliveryErrors []error
+	delivered := 0
+	for _, channel := range channels {
 		sender, ok := s.senders[channel]
 		if !ok {
-			log.Printf("notification: channel %s not registered, skipping", channel)
+			err := fmt.Errorf("%s: sender is not registered", channel)
+			log.Printf("notification: %v", err)
+			if mode == "all" {
+				deliveryErrors = append(deliveryErrors, err)
+			}
 			continue
 		}
 		var attempt Delivery
@@ -92,26 +128,39 @@ func (s *MultiChannelService) Send(ctx context.Context, msg Message) error {
 			}
 		}
 		if sendErr != nil {
+			wrapped := fmt.Errorf("%s: %w", channel, sendErr)
 			log.Printf("notification: channel %s failed: %v", channel, sendErr)
-			lastErr = sendErr
+			deliveryErrors = append(deliveryErrors, wrapped)
 			continue
 		}
-		if s.store != nil {
-			if err := s.store.SuppressOtherDeliveries(ctx, msg.NotificationID, channel); err != nil {
-				return fmt.Errorf("suppress fallback deliveries: %w", err)
+		delivered++
+		if mode == "fallback" {
+			if s.store != nil {
+				if err := s.store.SuppressOtherDeliveries(ctx, msg.NotificationID, channel); err != nil {
+					return fmt.Errorf("suppress fallback deliveries: %w", err)
+				}
 			}
+			log.Printf("notification: sent via %s to recipient %s", channel, msg.UserKey)
+			return nil
 		}
 		log.Printf("notification: sent via %s to recipient %s", channel, msg.UserKey)
+	}
+	if mode == "all" {
+		if len(deliveryErrors) > 0 {
+			return fmt.Errorf("notification delivery policy all: %w", errors.Join(deliveryErrors...))
+		}
+		if delivered == 0 {
+			return fmt.Errorf("notification delivery policy all: no channel delivered the message")
+		}
 		return nil
 	}
-	if lastErr != nil {
-		return fmt.Errorf("all channels failed: %w", lastErr)
+	if len(deliveryErrors) > 0 {
+		return fmt.Errorf("all channels failed: %w", errors.Join(deliveryErrors...))
 	}
 	return fmt.Errorf("all channels failed: no registered channel delivered the message")
 }
 
 // NewRetryWorker creates a worker using the service's registered channel senders.
-// The caller owns its lifecycle and should run it with a cancellable context.
 func (s *MultiChannelService) NewRetryWorker(workerID string) *RetryWorker {
 	if s == nil {
 		return NewRetryWorker(nil, nil, workerID)

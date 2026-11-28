@@ -6,10 +6,10 @@ import (
 	"os"
 
 	learningruntime "github.com/sisflow/learning-module/learning/runtime"
+	"github.com/sisflow/learning-module/notifications"
 )
 
-
-////////////
+// //////////
 type AdminDocFolder struct {
 	Path  string `json:"path"`
 	Group string `json:"group"`
@@ -33,7 +33,8 @@ type AdminDocsConfig struct {
 	Folders []AdminDocFolder `json:"folders"`
 	Files   []AdminDocFile   `json:"files"`
 }
-//////
+
+// ////
 type Config struct {
 	Addr         string `json:"addr"`
 	DatabaseURL  string `json:"database_url"`
@@ -51,7 +52,8 @@ type Config struct {
 	ExercisesDir string `json:"exercises_dir"`
 	StaticDir    string `json:"static_dir"`
 
-	AdminDocs AdminDocsConfig `json:"admin_docs"`
+	AdminDocs     AdminDocsConfig      `json:"admin_docs"`
+	Notifications notifications.Config `json:"notifications"`
 
 	Registry learningruntime.Registry         `json:"-"`
 	Index    *learningruntime.CourseIndex     `json:"-"`

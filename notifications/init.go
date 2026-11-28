@@ -6,18 +6,22 @@ import (
 )
 
 type Config struct {
-	Email    EmailConfig
+	Email    EmailConfig `json:"email"`
 	Telegram struct {
-		Token string
-	}
+		Token string `json:"token"`
+	} `json:"telegram"`
 	Push struct {
-		CredentialsPath string
-	}
+		CredentialsPath string `json:"credentials_path"`
+	} `json:"push"`
+	Policy PolicyConfig `json:"policy"`
 }
 
 func InitService(ctx context.Context, cfg Config, db *sql.DB) (*MultiChannelService, error) {
 	svc := NewService()
 	svc.SetStore(db)
+	if err := svc.SetPolicy(cfg.Policy); err != nil {
+		return nil, err
+	}
 
 	// Email
 	if cfg.Email.Host != "" {
@@ -42,8 +46,9 @@ func InitService(ctx context.Context, cfg Config, db *sql.DB) (*MultiChannelServ
 		svc.Register(pushSender)
 	}
 
-	// In-App (всегда доступен)
-	svc.Register(NewInAppSender(db))
-
+	// In-App requires PostgreSQL storage.
+	if db != nil {
+		svc.Register(NewInAppSender(db))
+	}
 	return svc, nil
 }

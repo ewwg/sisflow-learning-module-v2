@@ -90,7 +90,8 @@ func TestRetryWorkerClaimsAndSendsPersistedDeliveryPayload(t *testing.T) {
 	}
 	defer db.Close()
 	now := time.Now().UTC()
-	mock.ExpectQuery("WITH exhausted  AS").WithArgs(20, int64(120), "worker-a").WillReturnRows(
+
+	mock.ExpectQuery(`WITH exhausted\s+AS`).WithArgs(20, int64(120), "worker-a").WillReturnRows(
 		sqlmock.NewRows([]string{"id", "notification_id", "channel", "status", "attempt_count", "last_error", "sent_at", "created_at", "updated_at", "max_attempts", "claimed_by", "user_key", "notification_type", "title", "body", "source_event_id", "delivery_metadata"}).
 			AddRow(int64(11), int64(91), "email", "processing", 2, nil, nil, now, now, 8, "worker-a", "local-user", "course", "Course ready", "Open the course", "event-91", []byte(`{"email":"person@example.com"}`)),
 	)

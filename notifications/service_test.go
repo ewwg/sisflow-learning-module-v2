@@ -274,3 +274,44 @@ func TestServicePersistsExternalChannelDeliveryLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestNotificationPolicyAllAttemptsEveryConfiguredChannel(t *testing.T) {
+	svc := NewService()
+	email := &fakeSender{ch: ChannelEmail, err: errors.New("smtp down")}
+	telegram := &fakeSender{ch: ChannelTelegram}
+	svc.Register(email)
+	svc.Register(telegram)
+	if err := svc.SetPolicy(PolicyConfig{Mode: "all", Channels: []Channel{ChannelEmail, ChannelTelegram}}); err != nil {
+		t.Fatal(err)
+	}
+	err := svc.Send(context.Background(), Message{UserID: 10})
+	if err == nil || !strings.Contains(err.Error(), "smtp down") {
+		t.Fatalf("expected provider failure to be reported, got %v", err)
+	}
+	if email.calls != 1 || telegram.calls != 1 {
+		t.Fatalf("all policy must attempt both channels: email=%d telegram=%d", email.calls, telegram.calls)
+	}
+}
+
+func TestNotificationPolicyFallbackUsesConfiguredChannels(t *testing.T) {
+	svc := NewService()
+	email := &fakeSender{ch: ChannelEmail, err: errors.New("smtp down")}
+	telegram := &fakeSender{ch: ChannelTelegram}
+	svc.Register(email)
+	svc.Register(telegram)
+	if err := svc.SetPolicy(PolicyConfig{Mode: "fallback", Channels: []Channel{ChannelEmail, ChannelTelegram}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.Send(context.Background(), Message{UserID: 11}); err != nil {
+		t.Fatal(err)
+	}
+	if email.calls != 1 || telegram.calls != 1 {
+		t.Fatalf("unexpected calls: email=%d telegram=%d", email.calls, telegram.calls)
+	}
+}
+
+func TestNotificationPolicyRejectsUnknownMode(t *testing.T) {
+	if err := NewService().SetPolicy(PolicyConfig{Mode: "sometimes"}); err == nil {
+		t.Fatal("expected invalid mode error")
+	}
+}
