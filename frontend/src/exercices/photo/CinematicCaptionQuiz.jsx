@@ -34,7 +34,7 @@ export default function CinematicCaptionQuiz({ exercise, onComplete, profile }) 
     const [selected, setSelected] = useState(null);
     const [submitted, setSubmitted] = useState(false);
 
-    const { trackChange, trackSubmit, trackEvaluation, trackComplete, getPayload } = useMetrics(exercise);
+    const { trackChange, trackSubmit, trackRetry, trackEvaluation, trackComplete, getPayload } = useMetrics(exercise);
     const isDiagnostic = behavior?.mode === "diagnostic";
 
     const presentationName = selectPresentation(
@@ -69,6 +69,7 @@ export default function CinematicCaptionQuiz({ exercise, onComplete, profile }) 
     };
 
     const handleRetry = () => {
+        trackRetry();
         setSubmitted(false);
         setSelected(null);
         setPhase(mode === 'inline' ? 'inline' : 'quiz');

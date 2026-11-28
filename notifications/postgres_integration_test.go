@@ -334,3 +334,147 @@ func TestPostgresIntegrationRetryWorkerReclaimsExpiredLease(t *testing.T) {
 		t.Fatalf("expired lease was not reclaimed: processed=%d calls=%d", processed, sender.calls)
 	}
 }
+
+func TestPostgresIntegrationRuntimeEventPolicyDeliveryRetryAndReplay(t *testing.T) {
+	db, recipient := openNotificationIntegrationDB(t)
+	defer db.Close()
+	defer func() { _, _ = db.Exec(`DELETE FROM public.notifications WHERE recipient_key = $1`, recipient) }()
+
+	service := NewService()
+	service.SetStore(db)
+	emailFail := &integrationSender{channel: ChannelEmail, err: fmt.Errorf("temporary SMTP outage")}
+	inApp := NewInAppSender(db)
+	service.Register(emailFail)
+	service.Register(inApp)
+
+	// Each rule creates one logical notification for one channel. This keeps
+	// fallback semantics intact while testing independent In-App and email
+	// delivery lifecycles, including retry of the failed email notification.
+	policy := PolicyConfig{
+		Mode: "fallback",
+		Rules: []NotificationRule{
+			{
+				ID: "incorrect-attempt-inapp", Enabled: true,
+				EventTypes: []string{"attempt_completed"},
+				Type:       "info", Title: "Попробуем ещё раз",
+				Body:       "Ответ на упражнение {{.exerciseId}} требует ещё одной попытки",
+				Channels:   []Channel{ChannelInApp},
+				Conditions: []RuleCondition{{Field: "correct", Operator: "eq", Value: false}},
+			},
+			{
+				ID: "incorrect-attempt-email", Enabled: true,
+				EventTypes: []string{"attempt_completed"},
+				Type:       "info", Title: "Попробуем ещё раз",
+				Body:       "Ответ на упражнение {{.exerciseId}} требует ещё одной попытки",
+				Channels:   []Channel{ChannelEmail},
+				Conditions: []RuleCondition{{Field: "correct", Operator: "eq", Value: false}},
+			},
+		},
+	}
+	engine, err := NewPolicyEngine(policy, service)
+	if err != nil {
+		t.Fatalf("create policy engine: %v", err)
+	}
+
+	// These fields mirror the payload emitted by LearningRuntime when an
+	// attempt is accepted and evaluated as incorrect.
+	event := PolicyEvent{
+		ID:      "runtime-event-" + recipient,
+		Type:    "attempt_completed",
+		UserKey: recipient,
+		Payload: map[string]any{
+			"correct":          false,
+			"exerciseId":       "exercise-17",
+			"result":           "incorrect",
+			"partialCredit":    0.0,
+			"runtime_event_id": "runtime-event-" + recipient,
+			"course_id":        "integration-course",
+		},
+	}
+	// The In-App rule succeeds; the independent email rule fails. The policy
+	// engine reports the failure only after attempting both matching rules.
+	if err := engine.Handle(context.Background(), event); err == nil {
+		t.Fatal("expected initial SMTP delivery error")
+	}
+	if emailFail.calls != 1 {
+		t.Fatalf("initial SMTP calls=%d, want 1", emailFail.calls)
+	}
+
+	items, err := NewStore(db).List(context.Background(), recipient, 20, 0, false)
+	if err != nil {
+		t.Fatalf("list persisted notifications: %v", err)
+	}
+	if len(items) != 2 {
+		t.Fatalf("notifications=%d, want one In-App and one email notification: %+v", len(items), items)
+	}
+	var inAppNotificationID, emailNotificationID int64
+	for _, item := range items {
+		if item.Body != "Ответ на упражнение exercise-17 требует ещё одной попытки" {
+			t.Fatalf("unexpected rendered body: %q", item.Body)
+		}
+		if item.SourceEventID == nil {
+			t.Fatalf("notification %d has no source_event_id", item.ID)
+		}
+		switch *item.SourceEventID {
+		case event.ID + ":incorrect-attempt-inapp":
+			inAppNotificationID = item.ID
+		case event.ID + ":incorrect-attempt-email":
+			emailNotificationID = item.ID
+		default:
+			t.Fatalf("unexpected source_event_id %q", *item.SourceEventID)
+		}
+	}
+	if inAppNotificationID == 0 || emailNotificationID == 0 {
+		t.Fatalf("missing rule notifications: inapp=%d email=%d", inAppNotificationID, emailNotificationID)
+	}
+
+	// Make the failed email delivery due now (production backoff is intentionally
+	// 30 seconds) and replace the sender with a healthy SMTP transport.
+	if _, err := db.Exec(`UPDATE public.notification_deliveries SET next_attempt_at=now() WHERE notification_id=$1 AND channel=$2`, emailNotificationID, string(ChannelEmail)); err != nil {
+		t.Fatalf("make failed delivery due: %v", err)
+	}
+	emailRecovered := &integrationSender{channel: ChannelEmail}
+	service.Register(emailRecovered)
+	worker := service.NewRetryWorker("policy-e2e-test")
+	processed, err := worker.RunOnce(context.Background())
+	if err != nil {
+		t.Fatalf("run notification retry worker: %v", err)
+	}
+	if processed != 1 || emailRecovered.calls != 1 {
+		t.Fatalf("retry processed=%d SMTP calls=%d, want 1/1", processed, emailRecovered.calls)
+	}
+
+	// Replaying the same event after retry still must not create another row
+	// or trigger either channel again.
+	if err := engine.Handle(context.Background(), event); err != nil {
+		t.Fatalf("replay runtime event: %v", err)
+	}
+	items, err = NewStore(db).List(context.Background(), recipient, 20, 0, false)
+	if err != nil {
+		t.Fatalf("list notifications after replay: %v", err)
+	}
+	if len(items) != 2 {
+		t.Fatalf("notifications after replay=%d, want exactly two", len(items))
+	}
+	if emailFail.calls != 1 || emailRecovered.calls != 1 {
+		t.Fatalf("replay dispatched duplicate email delivery: failed SMTP=%d recovered SMTP=%d", emailFail.calls, emailRecovered.calls)
+	}
+
+	type deliveryState struct {
+		status   string
+		attempts int
+	}
+	var emailState, inAppState deliveryState
+	if err := db.QueryRow(`SELECT status, attempt_count FROM public.notification_deliveries WHERE notification_id=$1 AND channel=$2`, emailNotificationID, string(ChannelEmail)).Scan(&emailState.status, &emailState.attempts); err != nil {
+		t.Fatalf("load email delivery state: %v", err)
+	}
+	if err := db.QueryRow(`SELECT status, attempt_count FROM public.notification_deliveries WHERE notification_id=$1 AND channel=$2`, inAppNotificationID, string(ChannelInApp)).Scan(&inAppState.status, &inAppState.attempts); err != nil {
+		t.Fatalf("load In-App delivery state: %v", err)
+	}
+	if emailState != (deliveryState{status: "sent", attempts: 2}) {
+		t.Fatalf("unexpected email delivery state: %+v", emailState)
+	}
+	if inAppState != (deliveryState{status: "sent", attempts: 1}) {
+		t.Fatalf("unexpected In-App delivery state: %+v", inAppState)
+	}
+}

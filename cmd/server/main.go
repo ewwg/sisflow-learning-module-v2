@@ -44,6 +44,7 @@ type learningApp struct {
 	concepts            map[string]mastery.Concept
 	stabilityWindowSize int
 	notificationService notifications.Service
+	policyEngine        *notifications.PolicyEngine
 
 	mu         sync.Mutex
 	sessions   map[string]*learningruntime.Session
@@ -192,6 +193,10 @@ func main() {
 	if err != nil {
 		log.Fatalf("initialize notification service: %v", err)
 	}
+	policyEngine, err := notifications.NewPolicyEngine(cfg.Notifications.Policy, notificationService)
+	if err != nil {
+		log.Fatalf("initialize notification policy engine: %v", err)
+	}
 	if db != nil {
 		retryWorker := notificationService.NewRetryWorker("sisflow-notifications")
 		go func() {
@@ -206,6 +211,7 @@ func main() {
 	app := &learningApp{
 		db:                  db,
 		notificationService: notificationService,
+		policyEngine:        policyEngine,
 		resources:           cfg.Store,
 		registry:            cfg.Registry,
 		materials:           materials,
@@ -430,6 +436,7 @@ func (a *learningApp) syncLearningRuntimeEvents(sessionID, courseID string, acti
 		return fmt.Errorf("prepare runtime telemetry insert: %w", err)
 	}
 	defer stmt.Close()
+	policyEvents := make([]notifications.PolicyEvent, 0, len(events))
 	for index, event := range events {
 		kind := runtimeEventType(event.Type)
 		identity := fmt.Sprintf("%s|%s|%d|%d|%s|%s", sessionID, courseID, resetEpoch, index, event.Type, event.UnitID)
@@ -441,7 +448,8 @@ func (a *learningApp) syncLearningRuntimeEvents(sessionID, courseID string, acti
 		for key, value := range event.Payload {
 			payload[key] = value
 		}
-		payload["runtime_event_id"] = hex.EncodeToString(sum[:])
+		eventID := hex.EncodeToString(sum[:])
+		payload["runtime_event_id"] = eventID
 		payload["activity_session_id"] = sessionID
 		payload["course_id"] = courseID
 		payload["unit_id"] = event.UnitID
@@ -454,12 +462,23 @@ func (a *learningApp) syncLearningRuntimeEvents(sessionID, courseID string, acti
 		if _, err := stmt.Exec(sessionID, kind, string(encoded)); err != nil {
 			return fmt.Errorf("insert runtime event %d (%s): %w", index, kind, err)
 		}
+		policyEvents = append(policyEvents, notifications.PolicyEvent{
+			ID: eventID, Type: event.Type, UserKey: "local-user", Payload: payload,
+		})
 	}
 	if err := rebuildSessionSkillResultsTx(tx, sessionID); err != nil {
 		return fmt.Errorf("rebuild session skill results: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit runtime telemetry: %w", err)
+	}
+	if a.policyEngine != nil {
+		for _, event := range policyEvents {
+			if err := a.policyEngine.Handle(context.Background(), event); err != nil {
+				// Notification delivery must not fail the learner's runtime action.
+				log.Printf("notification policy event %s (%s): %v", event.ID, event.Type, err)
+			}
+		}
 	}
 	return nil
 }

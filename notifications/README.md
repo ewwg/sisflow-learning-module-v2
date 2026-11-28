@@ -189,3 +189,96 @@ The shared `config.json` can define notification providers and delivery policy:
 channel order and replaces `Message.Channels`. Invalid modes fail application
 startup instead of silently selecting a default. In-App is registered only when
 PostgreSQL is configured.
+
+## Event-driven notification policy engine (Stage 7.4)
+
+The `notifications.policy.rules` array connects SisFlow LearningRuntime events to
+notification messages. Rules are evaluated after runtime telemetry has been
+committed. A notification failure is logged and does not roll back or fail the
+learner's action; persisted channel failures remain the responsibility of the
+Stage 7.2 retry worker.
+
+Example:
+
+```json
+{
+  "notifications": {
+    "policy": {
+      "mode": "fallback",
+      "rules": [
+        {
+          "id": "course-finished",
+          "enabled": true,
+          "event_types": ["course_completed"],
+          "type": "success",
+          "channels": ["inapp", "telegram"],
+          "title": "Курс завершён",
+          "body": "Вы завершили курс {{.course_id}}",
+          "conditions": [
+            {"field": "course_id", "operator": "exists"}
+          ]
+        },
+        {
+          "id": "incorrect-attempt",
+          "enabled": true,
+          "event_types": ["attempt_completed"],
+          "channels": ["inapp"],
+          "title": "Попробуем ещё раз",
+          "body": "Ответ на упражнение {{.exerciseId}} требует ещё одной попытки",
+          "conditions": [
+            {"field": "correct", "operator": "eq", "value": false}
+          ]
+        }
+      ]
+    }
+  }
+}
+```
+
+A rule needs a unique `id`, `enabled: true`, at least one `event_types` entry,
+a non-empty `title`, and either rule-level `channels` or global
+`policy.channels`. `event_types` accepts exact LearningRuntime event names or
+`*`. Conditions are ANDed and support dot-separated payload paths with
+`exists`, `eq`, `neq`, `contains`, `gt`, `gte`, `lt`, and `lte`. For `exists`,
+`value` defaults to `true`; set it to `false` to match a missing field.
+
+Templates use Go `text/template`. Payload fields are available at the root
+(e.g. `{{.course_id}}`) and under `.payload`; `.event_id`, `.event_type`, and
+`.user_key` are also available. `recipient_key` is optional and defaults to the
+current runtime recipient (`local-user`). `type` defaults to `info`.
+
+When global `policy.channels` is non-empty, it remains authoritative and
+replaces channels on each generated message. If it is omitted, each matching
+rule must provide its own `channels`. The deterministic runtime event ID plus
+rule ID is used as `source_event_id`, so replaying the same event does not
+create a second durable notification for the same recipient.
+
+
+## End-to-end verification (Stage 7.5)
+
+The runtime's `attempt_completed` payload currently includes `correct`,
+`exerciseId`, `result`, and `partialCredit` (camelCase is preserved for the
+runtime fields). It does not emit a `score` field. A rule for incorrect answers
+should therefore match `correct == false`, as in the example above.
+
+The PostgreSQL integration test
+`TestPostgresIntegrationRuntimeEventPolicyDeliveryRetryAndReplay` exercises
+the complete notification path using that runtime payload shape:
+
+1. `attempt_completed` enters the policy engine.
+2. The rules match `correct: false` and render `exerciseId` into the body.
+3. An In-App notification is persisted and marked delivered.
+4. A separate email notification records a simulated SMTP outage and is
+   recovered by the durable retry worker.
+5. Replaying the same event does not create duplicate notifications.
+
+Run it against a dedicated test database with notification migrations 001 and
+002 applied:
+
+```powershell
+$env:SISFLOW_TEST_DATABASE_URL = "postgres://..."
+go test ./notifications -run TestPostgresIntegrationRuntimeEventPolicyDeliveryRetryAndReplay -count=1 -v
+```
+
+The integration test skips when `SISFLOW_TEST_DATABASE_URL` is not set. It
+creates a unique recipient key and removes its notification rows on completion.

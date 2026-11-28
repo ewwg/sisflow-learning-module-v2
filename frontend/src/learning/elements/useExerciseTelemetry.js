@@ -36,6 +36,7 @@ export default function useExerciseTelemetry({ exerciseType, elementId, data = {
     const attemptId = React.useRef(makeId());
     const submitted = React.useRef(false);
     const hadEvaluation = React.useRef(Boolean(evaluation));
+    const attemptStarted = React.useRef(false);
     const renderedTask = React.useRef(null);
     const behaviorVersionRef = React.useRef(behavior.behaviorVersion ?? null);
     behaviorVersionRef.current = behavior.behaviorVersion ?? null;
@@ -88,17 +89,30 @@ export default function useExerciseTelemetry({ exerciseType, elementId, data = {
 
     React.useEffect(() => {
         const hasEvaluation = Boolean(evaluation);
-        if (hadEvaluation.current && !hasEvaluation) {
-            submitted.current = false;
-            firstInteraction.current = null;
-            interactionCount.current = 0;
-            answerChanges.current = 0;
-            focusChanges.current = 0;
-            attemptId.current = makeId();
-            startedPerf.current = typeof performance !== "undefined" ? performance.now() : Date.now();
+
+        if (hasEvaluation) {
+            hadEvaluation.current = true;
+            attemptStarted.current = false;
+            return;
+        }
+
+        // The first attempt must be represented just like every retry. The ref
+        // also prevents duplicate events when StrictMode replays effects.
+        if (!attemptStarted.current) {
+            if (hadEvaluation.current) {
+                submitted.current = false;
+                firstInteraction.current = null;
+                interactionCount.current = 0;
+                answerChanges.current = 0;
+                focusChanges.current = 0;
+                attemptId.current = makeId();
+                startedPerf.current = typeof performance !== "undefined" ? performance.now() : Date.now();
+            }
+            attemptStarted.current = true;
             emit("exercise_attempt_started", { attempt_number: attempts + 1 });
         }
-        hadEvaluation.current = hasEvaluation;
+
+        hadEvaluation.current = false;
     }, [evaluation, attempts, emit]);
 
     const interact = React.useCallback((interactionType, value) => {
@@ -133,8 +147,7 @@ export default function useExerciseTelemetry({ exerciseType, elementId, data = {
                 });
             }
         }
-        interact("answer_change", redact ? summarizeAnswer(next) : next);
-    }, [behavior.trackAnswerChanges, emit, interact]);
+    }, [behavior.trackAnswerChanges, emit]);
 
     const submit = React.useCallback((answer) => {
         if (submitted.current) return attemptId.current;

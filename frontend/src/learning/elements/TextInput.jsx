@@ -51,7 +51,7 @@ export default function TextInput({
             <textarea
                 rows={rowCount}
                 value={value}
-                onChange={(e) => { telemetry.change(value, e.target.value, { redact: true }); setValue(e.target.value); }}
+                onChange={(e) => { telemetry.interact("text_input", { length: e.target.value.length }); telemetry.change(value, e.target.value, { redact: true }); setValue(e.target.value); }}
                 disabled={submitted || cfg.selectionEnabled === false}
                 placeholder={placeholder}
                 className="learning-textarea"
