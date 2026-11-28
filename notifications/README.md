@@ -109,3 +109,29 @@ MAIL_FROM=you@gmail.com MAIL_TO=you@gmail.com go run ./cmd/smoketest
 Смоук-тест шлёт в каналы по одному. Чтобы руками убедиться в fallback, временно
 зарегистрируйте каналы в порядке приоритета и сломайте первый (например, укажите
 несуществующий SMTP_HOST) — сообщение должно уйти через следующий живой канал.
+
+## Physical notification storage (Stage 7)
+
+The notification policy is intentionally not part of this package yet. This layer
+only persists notifications and per-channel delivery state.
+
+For an existing PostgreSQL database, apply `migrations/001_notification_physical_layer.sql`
+once before starting the updated server (for example: `psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f notifications/migrations/001_notification_physical_layer.sql`). The migration upgrades the legacy
+`notifications.user_id` column from `BIGINT` to `TEXT` (the current SisFlow
+session identity is textual, e.g. `local-user`) and adds event idempotency,
+read state, and the delivery ledger. For a fresh database, `schema.sql` contains
+the complete physical schema.
+
+HTTP endpoints:
+
+- `GET /api/v1/notifications?limit=50&offset=0&unread_only=true`
+- `POST /api/v1/notifications/{id}/read`
+
+The current application is single-tenant and defaults the recipient to
+`local-user`; an optional `user_id` query parameter follows the existing
+single-tenant progress API convention. This is not an authentication boundary.
+
+`source_event_id`, when supplied, is unique per recipient. Reprocessing the
+same source event returns the existing notification instead of creating a
+second one. `notification_deliveries` tracks channel state separately from
+whether the user has read the notification.

@@ -240,10 +240,10 @@ func TestPostgresIntegrationHTTPRuntimeToMasterySurvivesRestart(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read PostgreSQL History after HTTP submit: %v", err)
 	}
-	if len(history) != 2 {
-		t.Fatalf("expected one EvidenceObservation and one SRS review event, got %d records: %+v", len(history), history)
+	if len(history) != 3 {
+		t.Fatalf("expected one EvidenceObservation, one SRS review, and one performance event, got %d records: %+v", len(history), history)
 	}
-	var observationEvent, reviewEvent *learningstore.HistoryRecord
+	var observationEvent, reviewEvent, performanceEvent *learningstore.HistoryRecord
 	for i := range history {
 		event := &history[i]
 		if event.ConceptID != "skirt_silhouette_identification" || event.EvidenceID != "identify_a_line_silhouette" {
@@ -260,12 +260,17 @@ func TestPostgresIntegrationHTTPRuntimeToMasterySurvivesRestart(t *testing.T) {
 				t.Fatalf("duplicate SRS review events: %+v", history)
 			}
 			reviewEvent = event
+		case "evidence_performance_recorded":
+			if performanceEvent != nil {
+				t.Fatalf("duplicate Evidence performance events: %+v", history)
+			}
+			performanceEvent = event
 		default:
 			t.Fatalf("unexpected HTTP-generated History event: %+v", *event)
 		}
 	}
-	if observationEvent == nil || reviewEvent == nil {
-		t.Fatalf("expected both EvidenceObservation and SRS review History events: %+v", history)
+	if observationEvent == nil || reviewEvent == nil || performanceEvent == nil {
+		t.Fatalf("expected EvidenceObservation, SRS review, and Evidence performance History events: %+v", history)
 	}
 	var reviewPayload struct {
 		Grade int `json:"grade"`

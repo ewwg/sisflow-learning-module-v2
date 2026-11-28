@@ -17,6 +17,7 @@ type Config struct {
 
 func InitService(ctx context.Context, cfg Config, db *sql.DB) (*MultiChannelService, error) {
 	svc := NewService()
+	svc.SetStore(db)
 
 	// Email
 	if cfg.Email.Host != "" {

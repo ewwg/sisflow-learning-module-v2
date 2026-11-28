@@ -125,3 +125,41 @@ func TestAdaptiveTaskLauncherRejectsUnknownExercise(t *testing.T) {
 		t.Fatal("expected unknown exercise to be rejected")
 	}
 }
+
+func TestAdaptiveTaskLauncherLaunchesLevel2ExerciseThroughExistingRuntime(t *testing.T) {
+	oldDir, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(filepath.Join("..", "..")); err != nil {
+		t.Fatalf("change to project root: %v", err)
+	}
+	defer os.Chdir(oldDir)
+
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatalf("load project config: %v", err)
+	}
+	app := &learningApp{
+		resources: cfg.Store, registry: cfg.Registry,
+		materials: learningruntime.NewMemoryMaterialRepository(nil),
+		policy:    learningruntime.DefaultPhotoPolicy(), sessionDir: t.TempDir(),
+	}
+	response, err := app.LaunchTask(context.Background(), "activity-level2", "skirt-silhouette-mvp", "ex-a-line-level2", "task-level2")
+	if err != nil {
+		t.Fatalf("launch real Level 2 exercise through LearningRuntime: %v", err)
+	}
+	var decoded struct {
+		TaskInstanceID string `json:"task_instance_id"`
+		Unit           struct {
+			ID         string `json:"id"`
+			ExerciseID string `json:"exerciseId"`
+		} `json:"unit"`
+	}
+	if err := json.Unmarshal(response, &decoded); err != nil {
+		t.Fatalf("decode LearningRuntime response: %v", err)
+	}
+	if decoded.TaskInstanceID != "task-level2" || decoded.Unit.ID != "u-a-line-level2" || decoded.Unit.ExerciseID != "ex-a-line-level2" {
+		t.Fatalf("LearningRuntime opened wrong Level 2 unit: %+v; response=%s", decoded, response)
+	}
+}

@@ -14,11 +14,15 @@ const (
 
 // Сообщение для отправки
 type Message struct {
-	UserID   int64
-	Title    string
-	Body     string
-	Channels []Channel // приоритет: первый успешный канал
-	Metadata map[string]interface{}
+	NotificationID int64 // populated by MultiChannelService when persistence is enabled
+	UserID         int64
+	UserKey        string // string identity used by the current SisFlow runtime
+	Type           string
+	SourceEventID  string
+	Title          string
+	Body           string
+	Channels       []Channel // приоритет: первый успешный канал
+	Metadata       map[string]interface{}
 }
 
 // Интерфейс отправителя

@@ -31,6 +31,7 @@ import (
 	"github.com/sisflow/learning-module/learning/mastery"
 	learningruntime "github.com/sisflow/learning-module/learning/runtime"
 	"github.com/sisflow/learning-module/learning/skilllevel"
+	"github.com/sisflow/learning-module/notifications"
 )
 
 type learningApp struct {
@@ -246,6 +247,10 @@ func main() {
 
 	telemetryHandler := &httpapi.TelemetryHandler{DB: db}
 	mux.HandleFunc("/api/v1/telemetry/batch", telemetryHandler.Handle)
+
+	notificationHandler := &notifications.HTTPHandler{Store: notifications.NewStore(db)}
+	mux.HandleFunc("/api/v1/notifications", notificationHandler.Handle)
+	mux.HandleFunc("/api/v1/notifications/", notificationHandler.Handle)
 
 	if db != nil {
 		learningStateRepo, repoErr := learningstore.NewPostgres(db)

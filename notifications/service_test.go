@@ -8,6 +8,9 @@ import (
 	"net"
 	"strings"
 	"testing"
+	"time"
+
+	sqlmock "github.com/DATA-DOG/go-sqlmock"
 )
 
 // ---------- fakes ----------
@@ -213,5 +216,43 @@ func TestEmailHeadersRealSMTPFlow(t *testing.T) {
 	}
 	if !strings.Contains(raw, "Date: ") {
 		t.Error("отсутствует заголовок Date")
+	}
+}
+
+func TestServicePersistsExternalChannelDeliveryLifecycle(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	now := time.Now().UTC()
+	mock.ExpectQuery("INSERT INTO public\\.notifications").
+		WithArgs("local-user", "course", "Title", "Body", nil, sqlmock.AnyArg()).
+		WillReturnRows(sqlmock.NewRows([]string{"id", "user_id", "notification_type", "title", "body", "source_event_id", "created_at", "read_at"}).
+			AddRow(int64(91), "local-user", "course", "Title", "Body", nil, now, nil))
+	mock.ExpectQuery("INSERT INTO public\\.notification_deliveries").
+		WithArgs(int64(91), "email").
+		WillReturnRows(sqlmock.NewRows([]string{"id", "notification_id", "channel", "status", "attempt_count", "last_error", "sent_at", "created_at", "updated_at"}).
+			AddRow(int64(1), int64(91), "email", "pending", 1, nil, nil, now, now))
+	mock.ExpectExec("UPDATE public\\.notification_deliveries").
+		WithArgs(int64(91), "email", "failed", "smtp unavailable", nil).
+		WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectQuery("INSERT INTO public\\.notification_deliveries").
+		WithArgs(int64(91), "telegram").
+		WillReturnRows(sqlmock.NewRows([]string{"id", "notification_id", "channel", "status", "attempt_count", "last_error", "sent_at", "created_at", "updated_at"}).
+			AddRow(int64(2), int64(91), "telegram", "pending", 1, nil, nil, now, now))
+	mock.ExpectExec("UPDATE public\\.notification_deliveries").
+		WithArgs(int64(91), "telegram", "sent", nil, sqlmock.AnyArg()).
+		WillReturnResult(sqlmock.NewResult(0, 1))
+
+	svc := NewService()
+	svc.SetStore(db)
+	svc.Register(&fakeSender{ch: ChannelEmail, err: errors.New("smtp unavailable")})
+	svc.Register(&fakeSender{ch: ChannelTelegram})
+	if err := svc.Send(context.Background(), Message{UserKey: "local-user", Type: "course", Title: "Title", Body: "Body", Channels: []Channel{ChannelEmail, ChannelTelegram}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
 	}
 }

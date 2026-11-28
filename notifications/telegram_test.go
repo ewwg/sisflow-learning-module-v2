@@ -33,8 +33,8 @@ func fakeTelegramAPI(t *testing.T, ok bool, description string) (*TelegramSender
 			}
 		case "sendMessage":
 			resp = map[string]interface{}{
-				"ok":         ok,
-				"result":     map[string]interface{}{"message_id": 1, "date": 1700000000, "chat": map[string]interface{}{"id": 42, "type": "private"}, "text": "ok"},
+				"ok":          ok,
+				"result":      map[string]interface{}{"message_id": 1, "date": 1700000000, "chat": map[string]interface{}{"id": 42, "type": "private"}, "text": "ok"},
 				"description": description,
 			}
 		default:

@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sisflow/learning-module/internal/content"
 	"github.com/sisflow/learning-module/internal/learningstore"
 	"github.com/sisflow/learning-module/learning/mastery"
 	"github.com/sisflow/learning-module/learning/rotation"
@@ -27,7 +28,14 @@ type taskLauncherStub struct {
 func (s *taskLauncherStub) LaunchTask(_ context.Context, sessionID, courseID, exerciseID, taskID string) (json.RawMessage, error) {
 	s.calls++
 	s.sessionID, s.courseID, s.exerciseID, s.taskID = sessionID, courseID, exerciseID, taskID
-	return json.RawMessage(fmt.Sprintf(`{"unit":{"id":"u-q-a-line"},"state":"active","task_instance_id":%q}`, taskID)), nil
+	unitID := "u-q-a-line"
+	switch exerciseID {
+	case "ex-a-line-level2":
+		unitID = "u-a-line-level2"
+	case "ex-straight-level2":
+		unitID = "u-straight-level2"
+	}
+	return json.RawMessage(fmt.Sprintf(`{"unit":{"id":%q,"exerciseId":%q},"state":"active","task_instance_id":%q}`, unitID, exerciseID, taskID)), nil
 }
 
 type learningStateRepoStub struct {
@@ -312,6 +320,100 @@ func TestNextTaskRebuildsConceptStateFromHistoryBeforeSelection(t *testing.T) {
 	}
 }
 
+func TestAdaptiveCycleProjectsLevel1AndLaunchesLevel2Variant(t *testing.T) {
+	bundles, err := content.LoadAdaptiveBundles("../../learning/content")
+	if err != nil {
+		t.Fatalf("load real adaptive content bundles: %v", err)
+	}
+	const conceptID = "skirt_silhouette_identification"
+if _, ok := bundles[conceptID]; !ok {
+    t.Fatalf("adaptive bundle %q is missing", conceptID)
+}
+
+	baseRepo := &learningStateRepoStub{}
+	repo := &projectingLearningStateRepoStub{learningStateRepoStub: baseRepo}
+	// Make the A-line Evidence the least recently selected item, so rotation
+	// deterministically chooses it when both Evidence states have reached L1.
+	selectedAt := time.Date(2026, 11, 27, 9, 0, 0, 0, time.UTC)
+	baseRepo.history = append(baseRepo.history, learningstore.HistoryRecord{
+		HistoryEvent: learningstore.HistoryEvent{
+			EventID: "previous-selection-straight", EventType: "evidence_selected",
+			OccurredAt: selectedAt, ConceptID: conceptID, EvidenceID: "identify_straight_silhouette",
+			Payload: json.RawMessage(`{"requested_mode":"ADVANCE","target_level":1,"bootstrap":false}`),
+		}, Sequence: 1,
+	})
+
+	observationTime := time.Date(2026, 11, 27, 10, 0, 0, 0, time.UTC)
+	sequence := int64(2)
+	for _, evidenceID := range []string{"identify_a_line_silhouette", "identify_straight_silhouette"} {
+		for i := 1; i <= 4; i++ {
+			createdAt := observationTime.Add(time.Duration(sequence) * time.Minute).Format(time.RFC3339Nano)
+			observation := mastery.EvidenceObservation{
+				ID: fmt.Sprintf("obs-%s-%d", evidenceID, i), ConceptID: conceptID, EvidenceID: evidenceID,
+				VariantID: fmt.Sprintf("historical-%s-%d", evidenceID, i), AttemptID: fmt.Sprintf("attempt-%s-%d", evidenceID, i),
+				TargetLevel: 1, ObservedLevel: 1, Success: true, CreatedAt: createdAt,
+			}
+			payload, marshalErr := json.Marshal(map[string]any{"observation": observation})
+			if marshalErr != nil {
+				t.Fatal(marshalErr)
+			}
+			occurredAt, parseErr := time.Parse(time.RFC3339Nano, createdAt)
+			if parseErr != nil {
+				t.Fatal(parseErr)
+			}
+			baseRepo.history = append(baseRepo.history, learningstore.HistoryRecord{
+				HistoryEvent: learningstore.HistoryEvent{
+					EventID:   fmt.Sprintf("observation-event-%s-%d", evidenceID, i),
+					EventType: mastery.HistoryEvidenceObservationRecorded, OccurredAt: occurredAt,
+					ConceptID: conceptID, EvidenceID: evidenceID, Payload: payload,
+				}, Sequence: sequence,
+			})
+			sequence++
+		}
+	}
+
+	launcher := &taskLauncherStub{}
+	h := &LearningStateHandler{Repository: repo, TaskLauncher: launcher, ContentBundles: bundles}
+	body := `{"event_id":"select-level2-a-line","task_event_id":"create-level2-a-line","task_instance_id":"task-level2-a-line","seed":90210,"progression_mode":"ADVANCE","now":"2026-11-27T12:00:00Z","created_at":"2026-11-27T12:00:00Z"}`
+	request := httptest.NewRequest(http.MethodPost, "/api/v1/learning-state/concepts/"+conceptID+"/next-task", strings.NewReader(body))
+	request.Header.Set("X-Session-Id", "adaptive-cycle-session")
+	response := httptest.NewRecorder()
+	h.ServeHTTP(response, request)
+	if response.Code != http.StatusCreated {
+		t.Fatalf("next-task status=%d body=%s", response.Code, response.Body.String())
+	}
+
+	var got struct {
+		Status     string           `json:"status"`
+		ExerciseID string           `json:"exercise_id"`
+		Variant    rotation.Variant `json:"variant"`
+		Selection  struct {
+			Candidate *rotation.RotationCandidate `json:"candidate"`
+		} `json:"selection"`
+		Runtime struct {
+			TaskInstanceID string `json:"task_instance_id"`
+			Unit           struct {
+				ID string `json:"id"`
+			} `json:"unit"`
+		} `json:"runtime"`
+	}
+	if err := json.Unmarshal(response.Body.Bytes(), &got); err != nil {
+		t.Fatalf("decode adaptive cycle response: %v; body=%s", err, response.Body.String())
+	}
+	if got.Status != "created" || got.ExerciseID != "ex-a-line-level2" || got.Variant.ID != "ex-a-line-level2" || got.Variant.TargetLevel != 2 {
+		t.Fatalf("adaptive cycle did not select the A-line Level 2 Variant: %+v; body=%s", got, response.Body.String())
+	}
+	if got.Selection.Candidate == nil || got.Selection.Candidate.CurrentLevel != 1 || got.Selection.Candidate.TargetLevel != 2 {
+		t.Fatalf("rotation did not advance from authoritative L1 to target L2: %+v", got.Selection.Candidate)
+	}
+	if got.Runtime.Unit.ID != "u-a-line-level2" || got.Runtime.TaskInstanceID != "task-level2-a-line" {
+		t.Fatalf("Level 2 Runtime task was not launched with the expected unit and TaskInstance: %+v", got.Runtime)
+	}
+	if repo.projectCalls != 1 || len(repo.concept) == 0 || launcher.calls != 1 || launcher.exerciseID != "ex-a-line-level2" {
+		t.Fatalf("adaptive cycle stages missing: projections=%d projected_state=%t launcher=%+v", repo.projectCalls, len(repo.concept) > 0, launcher)
+	}
+}
+
 func TestLearningStateHandlerCreatesAndPersistsReproducibleTaskInstance(t *testing.T) {
 	state := json.RawMessage(`{"concept_id":"c1","evidence_states":[{"concept_id":"c1","evidence_id":"e1","status":"unverified","level":0,"stability_observations":[]}]}`)
 	repo := &learningStateRepoStub{concept: state}
@@ -330,7 +432,7 @@ func TestLearningStateHandlerCreatesAndPersistsReproducibleTaskInstance(t *testi
 	if response.Code != http.StatusCreated {
 		t.Fatalf("status=%d body=%s", response.Code, response.Body.String())
 	}
-	for _, expected := range []string{`"status":"created"`, `"variant":{"id":"v1"`, `"variant_id":"v1"`, `"variant_version":"1.0.0"`, `"seed":12345`, `"event_type":"task_instance_created"`, `"runtime":{"unit":{"id":"u-q-a-line"}`} {
+	for _, expected := range []string{`"status":"created"`, `"variant":{"id":"v1"`, `"variant_id":"v1"`, `"variant_version":"1.0.0"`, `"seed":12345`, `"event_type":"task_instance_created"`, `"runtime":{"unit":{"id":"u-q-a-line","exerciseId":"ex-a-line"}`} {
 		if !strings.Contains(response.Body.String(), expected) {
 			t.Fatalf("response missing %s: %s", expected, response.Body.String())
 		}
