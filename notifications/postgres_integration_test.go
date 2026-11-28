@@ -15,7 +15,7 @@ import (
 	_ "github.com/lib/pq"
 )
 
-// Requires a dedicated test database with notifications/migrations/001_notification_physical_layer.sql applied.
+// Requires a dedicated test database with notification migrations 001 and 002 applied.
 // Never uses DATABASE_URL: this test creates and removes isolated notification rows.
 func openNotificationIntegrationDB(t *testing.T) (*sql.DB, string) {
 	t.Helper()
@@ -141,5 +141,196 @@ func TestPostgresIntegrationNotificationLifecycleAndIdempotency(t *testing.T) {
 	}
 	if len(itemsAfterReconnect) != 1 || itemsAfterReconnect[0].ReadAt == nil {
 		t.Fatalf("notification did not survive reconnect: %+v", itemsAfterReconnect)
+	}
+}
+
+// integrationSender exercises MultiChannelService with a real PostgreSQL store
+// while keeping external providers (SMTP/Telegram/Firebase) out of the test.
+type integrationSender struct {
+	channel Channel
+	err     error
+	calls   int
+}
+
+func (s *integrationSender) Channel() Channel { return s.channel }
+func (s *integrationSender) Send(context.Context, Message) error {
+	s.calls++
+	return s.err
+}
+
+func TestPostgresIntegrationMultiChannelDeliveryLifecycle(t *testing.T) {
+	db, recipient := openNotificationIntegrationDB(t)
+	defer db.Close()
+	defer func() { _, _ = db.Exec(`DELETE FROM public.notifications WHERE recipient_key = $1`, recipient) }()
+
+	email := &integrationSender{channel: ChannelEmail, err: fmt.Errorf("smtp unavailable")}
+	telegram := &integrationSender{channel: ChannelTelegram}
+	service := NewService()
+	service.SetStore(db)
+	service.Register(email)
+	service.Register(telegram)
+
+	err := service.Send(context.Background(), Message{
+		UserKey: recipient, Type: "integration_test", SourceEventID: "delivery-" + recipient,
+		Title: "Multi-channel integration", Body: "Email fails; Telegram succeeds",
+		Channels: []Channel{ChannelEmail, ChannelTelegram},
+	})
+	if err != nil {
+		t.Fatalf("send with fallback: %v", err)
+	}
+	if email.calls != 1 || telegram.calls != 1 {
+		t.Fatalf("unexpected sender calls: email=%d telegram=%d", email.calls, telegram.calls)
+	}
+
+	// Replaying the same source event must not call providers again, including
+	// channels that failed during the original fallback attempt.
+	err = service.Send(context.Background(), Message{
+		UserKey: recipient, Type: "integration_test", SourceEventID: "delivery-" + recipient,
+		Title: "Multi-channel integration", Body: "Email fails; Telegram succeeds",
+		Channels: []Channel{ChannelEmail, ChannelTelegram},
+	})
+	if err != nil {
+		t.Fatalf("replay send: %v", err)
+	}
+	if email.calls != 1 || telegram.calls != 1 {
+		t.Fatalf("replay dispatched duplicate delivery: email=%d telegram=%d", email.calls, telegram.calls)
+	}
+
+	var notificationID int64
+	if err := db.QueryRow(`SELECT id FROM public.notifications WHERE recipient_key=$1 AND source_event_id=$2`, recipient, "delivery-"+recipient).Scan(&notificationID); err != nil {
+		t.Fatalf("load persisted notification: %v", err)
+	}
+
+	type deliveryRow struct {
+		channel   string
+		status    string
+		attempts  int
+		lastError sql.NullString
+	}
+	rows, err := db.Query(`SELECT channel, status, attempt_count, last_error
+		FROM public.notification_deliveries WHERE notification_id=$1 ORDER BY channel`, notificationID)
+	if err != nil {
+		t.Fatalf("query persisted deliveries: %v", err)
+	}
+	defer rows.Close()
+	got := make(map[string]deliveryRow)
+	for rows.Next() {
+		var item deliveryRow
+		if err := rows.Scan(&item.channel, &item.status, &item.attempts, &item.lastError); err != nil {
+			t.Fatal(err)
+		}
+		got[item.channel] = item
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("delivery rows=%d, want 2: %+v", len(got), got)
+	}
+	if item := got[string(ChannelEmail)]; item.status != "suppressed" || item.attempts != 1 || !item.lastError.Valid || item.lastError.String != "smtp unavailable" {
+		t.Errorf("unexpected email delivery state: %+v", item)
+	}
+	if item := got[string(ChannelTelegram)]; item.status != "sent" || item.attempts != 1 || item.lastError.Valid {
+		t.Errorf("unexpected telegram delivery state: %+v", item)
+	}
+
+	var notificationCount int
+	if err := db.QueryRow(`SELECT count(*) FROM public.notifications WHERE recipient_key=$1 AND source_event_id=$2`, recipient, "delivery-"+recipient).Scan(&notificationCount); err != nil {
+		t.Fatal(err)
+	}
+	if notificationCount != 1 {
+		t.Fatalf("notifications=%d, want exactly one", notificationCount)
+	}
+}
+
+type retryCaptureSender struct {
+	channel Channel
+	calls   int
+	message Message
+	err     error
+}
+
+func (s *retryCaptureSender) Channel() Channel { return s.channel }
+func (s *retryCaptureSender) Send(_ context.Context, msg Message) error {
+	s.calls++
+	s.message = msg
+	return s.err
+}
+
+// Requires migrations 001 and 002. It verifies persisted routing metadata,
+// retry scheduling, lease ownership and recovery using a fresh worker instance.
+func TestPostgresIntegrationRetryWorkerResumesFailedDelivery(t *testing.T) {
+	db, recipient := openNotificationIntegrationDB(t)
+	defer db.Close()
+	defer func() { _, _ = db.Exec(`DELETE FROM public.notifications WHERE recipient_key=$1`, recipient) }()
+	ctx := context.Background()
+	store := NewStore(db)
+	source := "retry-" + recipient
+	n, inserted, err := store.Create(ctx, Notification{UserID: recipient, Type: "integration_test", Title: "Retry me", Body: "Persistent payload", SourceEventID: &source, Metadata: map[string]interface{}{"email": "retry@example.com"}})
+	if err != nil || !inserted {
+		t.Fatalf("create notification: inserted=%v err=%v", inserted, err)
+	}
+	delivery, err := store.BeginDelivery(ctx, n.ID, ChannelEmail)
+	if err != nil {
+		t.Fatal(err)
+	}
+	failure := "temporary SMTP outage"
+	delivery.Status = "failed"
+	delivery.LastError = &failure
+	if err := store.FinishDelivery(ctx, delivery); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`UPDATE public.notification_deliveries SET next_attempt_at=now()-interval '1 second' WHERE id=$1`, delivery.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	sender := &retryCaptureSender{channel: ChannelEmail}
+	worker := NewRetryWorker(store, map[Channel]Sender{ChannelEmail: sender}, "integration-retry-worker")
+	worker.BaseBackoff = time.Millisecond
+	processed, err := worker.RunOnce(ctx)
+	if err != nil {
+		t.Fatalf("retry run: %v", err)
+	}
+	if processed != 1 || sender.calls != 1 {
+		t.Fatalf("processed=%d calls=%d", processed, sender.calls)
+	}
+	if sender.message.Metadata["email"] != "retry@example.com" || sender.message.UserKey != recipient || sender.message.NotificationID != n.ID {
+		t.Fatalf("persisted message payload not restored: %+v", sender.message)
+	}
+	var status string
+	var attempts int
+	if err := db.QueryRow(`SELECT status,attempt_count FROM public.notification_deliveries WHERE notification_id=$1 AND channel='email'`, n.ID).Scan(&status, &attempts); err != nil {
+		t.Fatal(err)
+	}
+	if status != "sent" || attempts != 2 {
+		t.Fatalf("delivery state status=%s attempts=%d", status, attempts)
+	}
+}
+
+func TestPostgresIntegrationRetryWorkerReclaimsExpiredLease(t *testing.T) {
+	db, recipient := openNotificationIntegrationDB(t)
+	defer db.Close()
+	defer func() { _, _ = db.Exec(`DELETE FROM public.notifications WHERE recipient_key=$1`, recipient) }()
+	ctx := context.Background()
+	store := NewStore(db)
+	n, _, err := store.Create(ctx, Notification{UserID: recipient, Title: "Lease recovery", Body: "worker crashed"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := store.BeginDelivery(ctx, n.ID, ChannelTelegram)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`UPDATE public.notification_deliveries SET lease_until=now()-interval '1 second', claimed_by='crashed-worker' WHERE id=$1`, d.ID); err != nil {
+		t.Fatal(err)
+	}
+	sender := &retryCaptureSender{channel: ChannelTelegram}
+	worker := NewRetryWorker(store, map[Channel]Sender{ChannelTelegram: sender}, "replacement-worker")
+	processed, err := worker.RunOnce(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if processed != 1 || sender.calls != 1 {
+		t.Fatalf("expired lease was not reclaimed: processed=%d calls=%d", processed, sender.calls)
 	}
 }

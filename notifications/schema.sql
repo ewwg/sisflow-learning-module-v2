@@ -11,6 +11,7 @@ CREATE TABLE IF NOT EXISTS public.notifications (
     status TEXT NOT NULL DEFAULT 'sent',
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     read_at TIMESTAMPTZ,
+    delivery_metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
     CHECK (user_id IS NOT NULL OR recipient_key IS NOT NULL)
 );
 
@@ -35,7 +36,15 @@ CREATE TABLE IF NOT EXISTS public.notification_deliveries (
     sent_at TIMESTAMPTZ,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    next_attempt_at TIMESTAMPTZ,
+    lease_until TIMESTAMPTZ,
+    last_attempt_at TIMESTAMPTZ,
+    claimed_by TEXT,
+    max_attempts INTEGER NOT NULL DEFAULT 8 CHECK (max_attempts > 0),
     UNIQUE (notification_id, channel)
 );
 CREATE INDEX IF NOT EXISTS idx_notification_deliveries_status
     ON public.notification_deliveries (status, updated_at);
+
+CREATE INDEX IF NOT EXISTS idx_notification_deliveries_retry_due ON public.notification_deliveries (next_attempt_at, id) WHERE status IN ('pending','failed');
+CREATE INDEX IF NOT EXISTS idx_notification_deliveries_expired_lease ON public.notification_deliveries (lease_until, id) WHERE status='processing';

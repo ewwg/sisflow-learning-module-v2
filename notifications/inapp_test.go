@@ -23,7 +23,7 @@ func TestInAppSenderPersistsNotificationAndDelivery(t *testing.T) {
 	defer db.Close()
 	createdAt := &capturedArg{}
 	mock.ExpectQuery("INSERT INTO public\\.notifications").
-		WithArgs("local-user", "general", "Напоминание", "Текст уведомления", nil, createdAt).
+		WithArgs("local-user", "general", "Напоминание", "Текст уведомления", nil, createdAt, "null").
 		WillReturnRows(sqlmock.NewRows([]string{"id", "user_id", "notification_type", "title", "body", "source_event_id", "created_at", "read_at"}).
 			AddRow(int64(7), "local-user", "general", "Напоминание", "Текст уведомления", nil, time.Now().UTC(), nil))
 	mock.ExpectQuery("INSERT INTO public\\.notification_deliveries").
@@ -50,7 +50,7 @@ func TestInAppSenderReturnsDatabaseError(t *testing.T) {
 	}
 	defer db.Close()
 	mock.ExpectQuery("INSERT INTO public\\.notifications").
-		WithArgs("42", "general", "t", "b", nil, sqlmock.AnyArg()).
+		WithArgs("42", "general", "t", "b", nil, sqlmock.AnyArg(), "null").
 		WillReturnError(errors.New("db down"))
 	err = NewInAppSender(db).Send(context.Background(), Message{UserID: 42, Title: "t", Body: "b"})
 	if err == nil || !strings.Contains(err.Error(), "db down") {

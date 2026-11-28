@@ -168,7 +168,7 @@ func newFakeSMTP(t *testing.T) (port int, captured <-chan string) {
 			switch {
 			case strings.HasPrefix(upper, "EHLO"):
 				write("250-fake greets")
-				write("250 AUTH PLAIN")
+				write("250 HELP")
 			case strings.HasPrefix(upper, "AUTH PLAIN"):
 				write("235 ok")
 			case strings.HasPrefix(upper, "DATA"):
@@ -189,7 +189,7 @@ func TestEmailHeadersRealSMTPFlow(t *testing.T) {
 	port, captured := newFakeSMTP(t)
 	e := NewEmailSender(EmailConfig{
 		Host: "127.0.0.1", Port: port,
-		Username: "u", Password: "p", From: "noreply@example.com",
+		From: "noreply@example.com",
 	})
 
 	err := e.Send(context.Background(), Message{
@@ -219,6 +219,21 @@ func TestEmailHeadersRealSMTPFlow(t *testing.T) {
 	}
 }
 
+func TestEmailRefusesCredentialsWithoutSTARTTLS(t *testing.T) {
+	port, _ := newFakeSMTP(t)
+	e := NewEmailSender(EmailConfig{
+		Host: "127.0.0.1", Port: port,
+		Username: "user", Password: "secret", From: "noreply@example.com",
+	})
+	err := e.Send(context.Background(), Message{
+		Title: "test", Body: "test",
+		Metadata: map[string]interface{}{"email": "user@example.com"},
+	})
+	if err == nil || !strings.Contains(err.Error(), "does not support STARTTLS") {
+		t.Fatalf("expected STARTTLS requirement error, got %v", err)
+	}
+}
+
 func TestServicePersistsExternalChannelDeliveryLifecycle(t *testing.T) {
 	db, mock, err := sqlmock.New()
 	if err != nil {
@@ -227,7 +242,7 @@ func TestServicePersistsExternalChannelDeliveryLifecycle(t *testing.T) {
 	defer db.Close()
 	now := time.Now().UTC()
 	mock.ExpectQuery("INSERT INTO public\\.notifications").
-		WithArgs("local-user", "course", "Title", "Body", nil, sqlmock.AnyArg()).
+		WithArgs("local-user", "course", "Title", "Body", nil, sqlmock.AnyArg(), `{"email":"person@example.com"}`).
 		WillReturnRows(sqlmock.NewRows([]string{"id", "user_id", "notification_type", "title", "body", "source_event_id", "created_at", "read_at"}).
 			AddRow(int64(91), "local-user", "course", "Title", "Body", nil, now, nil))
 	mock.ExpectQuery("INSERT INTO public\\.notification_deliveries").
@@ -244,12 +259,15 @@ func TestServicePersistsExternalChannelDeliveryLifecycle(t *testing.T) {
 	mock.ExpectExec("UPDATE public\\.notification_deliveries").
 		WithArgs(int64(91), "telegram", "sent", nil, sqlmock.AnyArg()).
 		WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec("UPDATE public\\.notification_deliveries").
+		WithArgs(int64(91), "telegram").
+		WillReturnResult(sqlmock.NewResult(0, 1))
 
 	svc := NewService()
 	svc.SetStore(db)
 	svc.Register(&fakeSender{ch: ChannelEmail, err: errors.New("smtp unavailable")})
 	svc.Register(&fakeSender{ch: ChannelTelegram})
-	if err := svc.Send(context.Background(), Message{UserKey: "local-user", Type: "course", Title: "Title", Body: "Body", Channels: []Channel{ChannelEmail, ChannelTelegram}}); err != nil {
+	if err := svc.Send(context.Background(), Message{UserKey: "local-user", Type: "course", Title: "Title", Body: "Body", Metadata: map[string]interface{}{"email": "person@example.com"}, Channels: []Channel{ChannelEmail, ChannelTelegram}}); err != nil {
 		t.Fatal(err)
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {

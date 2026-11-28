@@ -47,12 +47,17 @@ func (s *MultiChannelService) Send(ctx context.Context, msg Message) error {
 		if value := strings.TrimSpace(msg.SourceEventID); value != "" {
 			sourceEventID = &value
 		}
-		notification, _, err := s.store.Create(ctx, Notification{
+		notification, inserted, err := s.store.Create(ctx, Notification{
 			UserID: userKey, Type: msg.Type, Title: msg.Title, Body: msg.Body,
-			SourceEventID: sourceEventID, CreatedAt: time.Now().UTC(),
+			SourceEventID: sourceEventID, CreatedAt: time.Now().UTC(), Metadata: msg.Metadata,
 		})
 		if err != nil {
 			return fmt.Errorf("persist notification: %w", err)
+		}
+		// A repeated source event must not dispatch the same notification again.
+		// Failed deliveries will be retried by the durable delivery worker.
+		if !inserted {
+			return nil
 		}
 		msg.NotificationID = notification.ID
 	}
@@ -91,6 +96,11 @@ func (s *MultiChannelService) Send(ctx context.Context, msg Message) error {
 			lastErr = sendErr
 			continue
 		}
+		if s.store != nil {
+			if err := s.store.SuppressOtherDeliveries(ctx, msg.NotificationID, channel); err != nil {
+				return fmt.Errorf("suppress fallback deliveries: %w", err)
+			}
+		}
 		log.Printf("notification: sent via %s to recipient %s", channel, msg.UserKey)
 		return nil
 	}
@@ -98,4 +108,13 @@ func (s *MultiChannelService) Send(ctx context.Context, msg Message) error {
 		return fmt.Errorf("all channels failed: %w", lastErr)
 	}
 	return fmt.Errorf("all channels failed: no registered channel delivered the message")
+}
+
+// NewRetryWorker creates a worker using the service's registered channel senders.
+// The caller owns its lifecycle and should run it with a cancellable context.
+func (s *MultiChannelService) NewRetryWorker(workerID string) *RetryWorker {
+	if s == nil {
+		return NewRetryWorker(nil, nil, workerID)
+	}
+	return NewRetryWorker(s.store, s.senders, workerID)
 }

@@ -19,7 +19,7 @@ func TestStoreCreateIsIdempotent(t *testing.T) {
 	source := "runtime-event-123"
 	created := time.Date(2026, 11, 28, 10, 0, 0, 0, time.UTC)
 	mock.ExpectQuery("INSERT INTO public\\.notifications").
-		WithArgs("local-user", "course", "Course complete", "Done", source, created).
+		WithArgs("local-user", "course", "Course complete", "Done", source, created, "null").
 		WillReturnRows(sqlmock.NewRows([]string{"id", "user_id", "notification_type", "title", "body", "source_event_id", "created_at", "read_at"}).
 			AddRow(int64(11), "local-user", "course", "Course complete", "Done", source, created, nil))
 	item, inserted, err := NewStore(db).Create(context.Background(), Notification{UserID: "local-user", Type: "course", Title: "Course complete", Body: "Done", SourceEventID: &source, CreatedAt: created})
@@ -43,7 +43,7 @@ func TestStoreCreateReturnsExistingOnDuplicate(t *testing.T) {
 	source := "event-duplicate"
 	created := time.Now().UTC()
 	mock.ExpectQuery("INSERT INTO public\\.notifications").
-		WithArgs("local-user", "general", "Title", "Body", source, sqlmock.AnyArg()).
+		WithArgs("local-user", "general", "Title", "Body", source, sqlmock.AnyArg(), "null").
 		WillReturnError(sql.ErrNoRows)
 	mock.ExpectQuery("SELECT id, COALESCE\\(recipient_key, user_id::text\\), notification_type").
 		WithArgs("local-user", source).

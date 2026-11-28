@@ -115,11 +115,7 @@ MAIL_FROM=you@gmail.com MAIL_TO=you@gmail.com go run ./cmd/smoketest
 The notification policy is intentionally not part of this package yet. This layer
 only persists notifications and per-channel delivery state.
 
-For an existing PostgreSQL database, apply `migrations/001_notification_physical_layer.sql`
-once before starting the updated server (for example: `psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f notifications/migrations/001_notification_physical_layer.sql`). The migration upgrades the legacy
-`notifications.user_id` column from `BIGINT` to `TEXT` (the current SisFlow
-session identity is textual, e.g. `local-user`) and adds event idempotency,
-read state, and the delivery ledger. For a fresh database, `schema.sql` contains
+For an existing PostgreSQL database, apply migrations `001_notification_physical_layer.sql` and `002_notification_retry_worker.sql` in order before starting the updated server. For example: `psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f notifications/migrations/001_notification_physical_layer.sql` followed by `psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f notifications/migrations/002_notification_retry_worker.sql`. The migration preserves the legacy `notifications.user_id BIGINT` column and existing rows. It adds a textual `recipient_key` for the current SisFlow identity (e.g. `local-user`), event idempotency, read state, and the delivery ledger. For a fresh database, `schema.sql` contains
 the complete physical schema.
 
 HTTP endpoints:
@@ -135,3 +131,21 @@ single-tenant progress API convention. This is not an authentication boundary.
 same source event returns the existing notification instead of creating a
 second one. `notification_deliveries` tracks channel state separately from
 whether the user has read the notification.
+
+
+## Durable retry worker (Stage 7.2)
+
+Apply `migrations/002_notification_retry_worker.sql` after migration 001. It adds persisted provider metadata, retry scheduling, attempt limits and worker leases without changing `user_id BIGINT`.
+
+The application owns the worker lifecycle:
+
+```go
+worker := notificationService.NewRetryWorker("notifications-worker-1")
+go func() {
+    if err := worker.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
+        log.Printf("notification retry worker stopped: %v", err)
+    }
+}()
+```
+
+`RunOnce` is available for controlled runs and integration tests. Failed deliveries use capped exponential backoff (default 30 seconds, maximum 30 minutes); `max_attempts` defaults to 8. Expired processing leases are reclaimed after a worker crash. PostgreSQL `FOR UPDATE SKIP LOCKED` prevents concurrent workers from claiming the same due row, and `claimed_by` prevents a stale worker from finalizing a lease that has since been reclaimed.

@@ -5,12 +5,26 @@ import (
 	"fmt"
 	"html"
 	"math"
+	"net/http"
 
 	tgbotapi "github.com/go-telegram-bot-api/telegram-bot-api/v5"
 )
 
 type TelegramSender struct {
 	bot *tgbotapi.BotAPI
+}
+
+// telegramContextHTTPClient добавляет context к HTTP-запросам Telegram API,
+// сохраняя исходный HTTP-клиент и настроенный API endpoint.
+type telegramContextHTTPClient struct {
+	ctx    context.Context
+	client interface {
+		Do(*http.Request) (*http.Response, error)
+	}
+}
+
+func (c telegramContextHTTPClient) Do(req *http.Request) (*http.Response, error) {
+	return c.client.Do(req.WithContext(c.ctx))
 }
 
 func NewTelegramSender(token string) (*TelegramSender, error) {
@@ -27,8 +41,7 @@ func (t *TelegramSender) Channel() Channel {
 }
 
 // telegramIDFromMetadata достаёт telegram_id вне зависимости от типа:
-// int64/int приходят при явной сборке Message, float64 — после JSON-сериализации
-// (например, если сообщение прошло через очередь в JSON).
+// int64/int приходят при явной сборке Message, float64 — после JSON-сериализации.
 func telegramIDFromMetadata(meta map[string]interface{}) (int64, bool) {
 	switch v := meta["telegram_id"].(type) {
 	case int64:
@@ -49,14 +62,30 @@ func (t *TelegramSender) Send(ctx context.Context, msg Message) error {
 		return fmt.Errorf("telegram_id not found in metadata")
 	}
 
-	// ParseMode HTML: экранируем текст, иначе <, >, & в теле уведомления
-	// дадут ошибку API 400 "can't parse entities"
-	text := fmt.Sprintf("<b>%s</b>\n\n%s", html.EscapeString(msg.Title), html.EscapeString(msg.Body))
+	text := fmt.Sprintf(
+		"<b>%s</b>\n\n%s",
+		html.EscapeString(msg.Title),
+		html.EscapeString(msg.Body),
+	)
 
 	tgMsg := tgbotapi.NewMessage(telegramID, text)
 	tgMsg.ParseMode = "HTML"
 
-	_, err := t.bot.Send(tgMsg)
+	// Копируем BotAPI: сохраняются токен, приватный API endpoint
+	// и прочие настройки, но HTTP-клиент получает context текущей отправки.
+	bot := *t.bot
+
+	client := bot.Client
+	if client == nil {
+		client = http.DefaultClient
+	}
+
+	bot.Client = telegramContextHTTPClient{
+		ctx:    ctx,
+		client: client,
+	}
+
+	_, err := bot.Send(tgMsg)
 	if err != nil {
 		return fmt.Errorf("telegram send failed: %w", err)
 	}

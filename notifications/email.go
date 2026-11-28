@@ -2,7 +2,9 @@ package notifications
 
 import (
 	"context"
+	"crypto/tls"
 	"fmt"
+	"html"
 	"mime"
 	"net"
 	"net/smtp"
@@ -70,6 +72,8 @@ func (e *EmailSender) Send(ctx context.Context, msg Message) error {
 	if deadline, ok := ctx.Deadline(); ok {
 		_ = conn.SetDeadline(deadline)
 	}
+	stopCancel := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	defer stopCancel()
 
 	c, err := smtp.NewClient(conn, host)
 	if err != nil {
@@ -77,6 +81,16 @@ func (e *EmailSender) Send(ctx context.Context, msg Message) error {
 		return fmt.Errorf("email client init failed: %w", err)
 	}
 	defer c.Close()
+
+	// Используем STARTTLS, если сервер его объявляет. При наличии учётных
+	// данных запрещаем отправку AUTH по открытому соединению.
+	if ok, _ := c.Extension("STARTTLS"); ok {
+		if err := c.StartTLS(&tls.Config{ServerName: host, MinVersion: tls.VersionTLS12}); err != nil {
+			return fmt.Errorf("email STARTTLS failed: %w", err)
+		}
+	} else if e.username != "" || e.password != "" {
+		return fmt.Errorf("email server does not support STARTTLS; refusing to send credentials")
+	}
 
 	// Auth только если задана учётка: локальные релеи вроде MailHog
 	// работают без аутентификации
@@ -119,7 +133,7 @@ func (e *EmailSender) Send(ctx context.Context, msg Message) error {
             <p>%s</p>
         </body>
         </html>
-    `, sanitizeHeaderValue(msg.Title), msg.Body)
+   `, html.EscapeString(sanitizeHeaderValue(msg.Title)), html.EscapeString(msg.Body))
 
 	if _, err := w.Write([]byte(strings.Join(headers, "\r\n") + "\r\n\r\n" + body)); err != nil {
 		w.Close()
