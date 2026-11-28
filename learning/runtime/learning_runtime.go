@@ -369,7 +369,7 @@ func (r *LearningRuntime) handleSubmit(
 		})
 		// Evaluate returning nil error means the submission is valid. A wrong
 		// answer is still a valid failed observation with observed_level = 0.
-		if candidate := buildEvidenceObservationCandidate(evaluation); candidate != nil {
+		if candidate := buildEvidenceObservationCandidate(evaluation, r.Metrics.Snapshot()); candidate != nil {
 			r.Metrics.LogEvent("evidence_observation_candidate", unit.ID, candidate)
 		}
 		r.Metrics.LogEvent("attempt_completed", unit.ID, map[string]any{
@@ -415,7 +415,7 @@ func (r *LearningRuntime) handleSubmit(
 // canonical binary EvidenceObservation plus its independent FSRS review grade.
 // Partial credit remains a failed Evidence observation (level 0), while its
 // review grade is Hard; it must not be silently promoted to mastery.
-func buildEvidenceObservationCandidate(evaluation Evaluation) map[string]any {
+func buildEvidenceObservationCandidate(evaluation Evaluation, metrics MetricsSnapshot) map[string]any {
 	binding := evaluation.Learning
 	if binding == nil {
 		return nil
@@ -428,6 +428,7 @@ func buildEvidenceObservationCandidate(evaluation Evaluation) map[string]any {
 		"valid":           true,
 		"evaluation_mode": binding.EvaluationMode,
 		"review_grade":    reviewGradeForEvaluation(evaluation),
+		"performance":     metrics,
 		"mechanic_id":     binding.MechanicID,
 		"observation": map[string]any{
 			"id":             "observation:" + evaluation.AttemptID,

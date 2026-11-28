@@ -5,12 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log"
 	"net/http"
 	"reflect"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/sisflow/learning-module/internal/learningprojection"
 	"github.com/sisflow/learning-module/internal/learningstore"
 	"github.com/sisflow/learning-module/learning/adaptive"
 	"github.com/sisflow/learning-module/learning/mastery"
@@ -23,6 +25,15 @@ const maxLearningStateBody = 1 << 20 // 1 MiB
 
 // LearningStateRepository is the persistence boundary used by the HTTP API.
 // Ownership is resolved by the repository from the supplied activity session.
+type learningConceptStateProjector interface {
+	ProjectConceptState(
+		ctx context.Context,
+		sessionID string,
+		conceptID string,
+		project func([]learningstore.HistoryRecord) (json.RawMessage, time.Time, error),
+	) error
+}
+
 type LearningStateRepository interface {
 	GetConceptState(ctx context.Context, sessionID, conceptID string) (json.RawMessage, error)
 	GetMechanicState(ctx context.Context, sessionID, conceptID, mechanicID string) (json.RawMessage, error)
@@ -123,6 +134,7 @@ func (h *LearningStateHandler) handleNextEvidence(w http.ResponseWriter, r *http
 		StabilityWindowSize: req.StabilityWindowSize,
 	})
 	if err != nil {
+		log.Printf("select next Evidence session=%q concept=%q: %v", sessionID, conceptID, err)
 		if errors.Is(err, learningstore.ErrNotFound) {
 			http.NotFound(w, r)
 			return
@@ -188,12 +200,43 @@ func (h *LearningStateHandler) handleNextTask(w http.ResponseWriter, r *http.Req
 	if req.Now == "" {
 		req.Now = req.CreatedAt
 	}
+	// Rebuild the authoritative snapshot from immutable History immediately
+	// before selection. This makes the adaptive endpoint self-consistent even
+	// when an earlier runtime telemetry projection was delayed or retried.
+	if projector, ok := h.Repository.(learningConceptStateProjector); ok {
+		var concept *mastery.Concept
+		for i := range bundle.Concepts {
+			if bundle.Concepts[i].ID == conceptID {
+				concept = &bundle.Concepts[i]
+				break
+			}
+		}
+		if concept == nil {
+			log.Printf("adaptive TaskInstance selection: Concept %q missing from its ContentBundle", conceptID)
+			http.Error(w, "Concept is missing from adaptive ContentBundle", http.StatusInternalServerError)
+			return
+		}
+		projectionTime, parseErr := time.Parse(time.RFC3339Nano, req.Now)
+		if parseErr != nil {
+			http.Error(w, "now must be a valid RFC3339 date-time", http.StatusBadRequest)
+			return
+		}
+		if _, projectErr := learningprojection.RebuildConceptStateFromHistory(
+			r.Context(), projector, sessionID, *concept, projectionTime, adaptiveStabilityWindowSize(req.StabilityWindowSize),
+		); projectErr != nil {
+			log.Printf("project ConceptState before adaptive selection session=%q concept=%q: %v", sessionID, conceptID, projectErr)
+			http.Error(w, "could not project ConceptState from History", http.StatusInternalServerError)
+			return
+		}
+	}
+
 	selection, err := adaptive.SelectNextEvidenceForTraining(r.Context(), adaptive.SelectNextEvidenceRequest{
 		Repository: h.Repository, SessionID: sessionID, Bundle: bundle, ConceptID: conceptID,
 		ProgressionMode: req.ProgressionMode, Now: req.Now, EventID: req.EventID,
 		StabilityWindowSize: req.StabilityWindowSize,
 	})
 	if err != nil {
+		log.Printf("select next Evidence for TaskInstance session=%q concept=%q: %v", sessionID, conceptID, err)
 		writeLearningStoreError(w, err, "select next Evidence for TaskInstance")
 		return
 	}
@@ -459,6 +502,13 @@ func writeLearningJSON(w http.ResponseWriter, status int, value any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(value)
+}
+
+func adaptiveStabilityWindowSize(value int) int {
+	if value > 0 {
+		return value
+	}
+	return learningprojection.DefaultStabilityWindowSize
 }
 
 func writeLearningStoreError(w http.ResponseWriter, err error, operation string) {

@@ -16,14 +16,16 @@ func NewCourseTreeHandler(store *learningruntime.FileCourseStore) *CourseTreeHan
 }
 
 type courseTreeUnit struct {
-	ID    string `json:"id"`
-	Type  string `json:"type"`
-	Title string `json:"title"`
+	ID         string                                   `json:"id"`
+	Type       string                                   `json:"type"`
+	Title      string                                   `json:"title"`
+	ExerciseID string                                   `json:"exercise_id,omitempty"`
+	Learning   *learningruntime.LearningEvidenceBinding `json:"learning,omitempty"`
 }
 
 type courseTreeResponse struct {
-	CourseID string          `json:"courseId"`
-	Title    string          `json:"title"`
+	CourseID string           `json:"courseId"`
+	Title    string           `json:"title"`
 	Units    []courseTreeUnit `json:"units"`
 }
 
@@ -44,7 +46,7 @@ func (h *CourseTreeHandler) Handle(
 	}
 
 	units := make([]courseTreeUnit, 0, len(cb.Course.Units))
-		
+
 	for _, u := range cb.Course.Units {
 		title := u.ID
 
@@ -56,11 +58,23 @@ func (h *CourseTreeHandler) Handle(
 			title = extractTitle(c.Data, u.ID)
 		}
 
-		units = append(units, courseTreeUnit{
+		unit := courseTreeUnit{
 			ID:    u.ID,
 			Type:  u.Type,
 			Title: title,
-		})
+		}
+
+		// Expose only explicit, authored Concept/Evidence bindings. Do not
+		// infer learning metadata from legacy skill/topic/operation fields.
+		if u.Exercise != nil {
+			unit.ExerciseID = *u.Exercise
+			if exercise, ok := cb.Exercises[*u.Exercise]; ok && exercise.Learning != nil {
+				binding := *exercise.Learning
+				unit.Learning = &binding
+			}
+		}
+
+		units = append(units, unit)
 	}
 
 	w.Header().Set("Content-Type", "application/json")
@@ -80,8 +94,9 @@ func truncate(s string, n int) string {
 }
 
 // extractTitle поддерживает оба формата:
-//   "title": "строка"
-//   "title": { "text": "строка" }
+//
+//	"title": "строка"
+//	"title": { "text": "строка" }
 func extractTitle(data map[string]any, fallback string) string {
 	if data == nil {
 		return fallback

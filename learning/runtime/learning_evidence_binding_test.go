@@ -98,12 +98,16 @@ func TestEvidenceObservationCandidateMapsSuccessFailureAndPartialSeparately(t *t
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			candidate := buildEvidenceObservationCandidate(tc.evaluation)
+			candidate := buildEvidenceObservationCandidate(tc.evaluation, MetricsSnapshot{AttemptsOnScreen: 2, ConsecutiveWrong: 1, HintsUsed: 1})
 			if candidate == nil || candidate["valid"] != true || candidate["evaluation_mode"] != "backend" {
 				t.Fatalf("unexpected candidate envelope: %#v", candidate)
 			}
 			if candidate["review_grade"] != tc.wantReview {
 				t.Fatalf("review_grade=%v, want %d", candidate["review_grade"], tc.wantReview)
+			}
+			performance, ok := candidate["performance"].(MetricsSnapshot)
+			if !ok || performance.AttemptsOnScreen != 2 || performance.HintsUsed != 1 {
+				t.Fatalf("performance metrics were not attached to evaluated attempt: %#v", candidate["performance"])
 			}
 			observation, ok := candidate["observation"].(map[string]any)
 			if !ok {
@@ -125,7 +129,7 @@ func TestEvidenceObservationCandidateMapsSuccessFailureAndPartialSeparately(t *t
 			}
 		})
 	}
-	if candidate := buildEvidenceObservationCandidate(Evaluation{AttemptID: "no-binding"}); candidate != nil {
+	if candidate := buildEvidenceObservationCandidate(Evaluation{AttemptID: "no-binding"}, MetricsSnapshot{}); candidate != nil {
 		t.Fatalf("unbound evaluation must not create EvidenceObservation: %#v", candidate)
 	}
 }

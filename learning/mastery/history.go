@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 )
 
 const (
@@ -89,8 +90,23 @@ func RebuildConceptStateFromHistory(
 			if record.EvidenceID != "" && record.EvidenceID != observation.EvidenceID {
 				return ConceptState{}, fmt.Errorf("History observation %s has mismatched evidence_id", observation.ID)
 			}
-			if observation.CreatedAt != record.OccurredAt {
-				return ConceptState{}, fmt.Errorf("History observation %s created_at must equal occurred_at", observation.ID)
+			// PostgreSQL timestamptz has microsecond precision. Older journal
+			// entries may contain nanoseconds in the JSON observation while the
+			// indexed occurred_at column has already been rounded to microseconds.
+			// Compare instants within the database quantization error (<1µs), not
+			// their textual RFC3339 representation.
+			observationAt, observationTimeErr := parseDateTime(observation.CreatedAt, "observation.created_at")
+			occurredAt, occurredTimeErr := parseDateTime(record.OccurredAt, "History occurred_at")
+			timestampsMatch := false
+			if observationTimeErr == nil && occurredTimeErr == nil {
+				delta := observationAt.Sub(occurredAt)
+				if delta < 0 {
+					delta = -delta
+				}
+				timestampsMatch = delta < time.Microsecond
+			}
+			if !timestampsMatch {
+				return ConceptState{}, fmt.Errorf("History observation %s created_at must equal occurred_at within PostgreSQL microsecond precision (created_at=%q occurred_at=%q)", observation.ID, observation.CreatedAt, record.OccurredAt)
 			}
 			if _, exists := seenObservations[observation.ID]; exists {
 				return ConceptState{}, fmt.Errorf("duplicate EvidenceObservation id: %s", observation.ID)

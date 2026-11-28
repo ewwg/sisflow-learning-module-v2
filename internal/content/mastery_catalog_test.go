@@ -143,8 +143,33 @@ func TestLoadAdaptiveBundlesLoadsFirstPublishedConcept(t *testing.T) {
 	if !ok {
 		t.Fatal("first Concept is missing from adaptive content catalog")
 	}
-	if len(bundle.Concepts) != 1 || len(bundle.Concepts[0].Definition.Evidence) != 2 || len(bundle.Variants) != 2 || len(bundle.Capabilities) != 2 {
+	if len(bundle.Concepts) != 1 || len(bundle.Concepts[0].Definition.Evidence) != 2 || len(bundle.Variants) != 4 || len(bundle.Capabilities) != 2 {
 		t.Fatalf("unexpected first Concept adaptive bundle: %#v", bundle)
+	}
+
+	variantLevels := make(map[string]int, len(bundle.Variants))
+	for _, variant := range bundle.Variants {
+		variantLevels[variant.ID] = variant.TargetLevel
+	}
+	for id, level := range map[string]int{
+		"ex-a-line": 1,
+		"ex-straight": 1,
+		"ex-a-line-level2": 2,
+		"ex-straight-level2": 2,
+	} {
+		if got := variantLevels[id]; got != level {
+			t.Errorf("variant %q target level = %d, want %d", id, got, level)
+		}
+	}
+
+	capabilityLevels := make(map[string]int, len(bundle.Capabilities))
+	for _, capability := range bundle.Capabilities {
+		capabilityLevels[capability.EvidenceID] = capability.MaxLevel
+	}
+	for _, evidenceID := range []string{"identify_a_line_silhouette", "identify_straight_silhouette"} {
+		if got := capabilityLevels[evidenceID]; got != 2 {
+			t.Errorf("MechanicCapability for %q max_level = %d, want 2", evidenceID, got)
+		}
 	}
 }
 

@@ -39,13 +39,17 @@ func TestAdaptiveTaskLauncherUsesExistingRuntimeAndJournal(t *testing.T) {
 		t.Fatalf("launch adaptive task: %v", err)
 	}
 	var decoded struct {
-		Unit struct {
+		TaskInstanceID string `json:"task_instance_id"`
+		Unit           struct {
 			ID         string `json:"id"`
 			ExerciseID string `json:"exerciseId"`
 		} `json:"unit"`
 	}
 	if err := json.Unmarshal(response, &decoded); err != nil {
 		t.Fatalf("decode Runtime response: %v", err)
+	}
+	if decoded.TaskInstanceID != "task-instance-1" {
+		t.Fatalf("Runtime task_instance_id = %q, want task-instance-1", decoded.TaskInstanceID)
 	}
 	if decoded.Unit.ID != "u-q-a-line" || decoded.Unit.ExerciseID != "ex-a-line" {
 		t.Fatalf("Runtime opened wrong unit: %#v", decoded.Unit)
@@ -63,6 +67,12 @@ func TestAdaptiveTaskLauncherUsesExistingRuntimeAndJournal(t *testing.T) {
 	}
 	if got := len(app.journals[key]); got != 1 {
 		t.Fatalf("retry appended duplicate Runtime action: %d", got)
+	}
+	var retryDecoded struct {
+		TaskInstanceID string `json:"task_instance_id"`
+	}
+	if err := json.Unmarshal(retry, &retryDecoded); err != nil || retryDecoded.TaskInstanceID != "task-instance-1" {
+		t.Fatalf("retry TaskInstance identity = %q, err=%v", retryDecoded.TaskInstanceID, err)
 	}
 	if string(retry) != string(response) {
 		t.Fatalf("retry Runtime response changed:\nfirst=%s\nretry=%s", response, retry)

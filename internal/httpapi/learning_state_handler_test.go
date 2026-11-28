@@ -3,10 +3,12 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/sisflow/learning-module/internal/learningstore"
 	"github.com/sisflow/learning-module/learning/mastery"
@@ -25,7 +27,7 @@ type taskLauncherStub struct {
 func (s *taskLauncherStub) LaunchTask(_ context.Context, sessionID, courseID, exerciseID, taskID string) (json.RawMessage, error) {
 	s.calls++
 	s.sessionID, s.courseID, s.exerciseID, s.taskID = sessionID, courseID, exerciseID, taskID
-	return json.RawMessage(`{"unit":{"id":"u-q-a-line"},"state":"active"}`), nil
+	return json.RawMessage(fmt.Sprintf(`{"unit":{"id":"u-q-a-line"},"state":"active","task_instance_id":%q}`, taskID)), nil
 }
 
 type learningStateRepoStub struct {
@@ -33,6 +35,30 @@ type learningStateRepoStub struct {
 	review      json.RawMessage
 	history     []learningstore.HistoryRecord
 	lastSession string
+}
+
+type projectingLearningStateRepoStub struct {
+	*learningStateRepoStub
+	projectCalls int
+}
+
+func (s *projectingLearningStateRepoStub) ProjectConceptState(
+	ctx context.Context,
+	sessionID string,
+	conceptID string,
+	project func([]learningstore.HistoryRecord) (json.RawMessage, time.Time, error),
+) error {
+	s.projectCalls++
+	state, updatedAt, err := project(s.history)
+	if err != nil {
+		return err
+	}
+	if updatedAt.IsZero() {
+		return fmt.Errorf("projector returned zero updated_at")
+	}
+	s.concept = state
+	s.lastSession = sessionID
+	return nil
 }
 
 func (s *learningStateRepoStub) GetConceptState(_ context.Context, sessionID, _ string) (json.RawMessage, error) {
@@ -198,7 +224,7 @@ func TestLearningStateHandlerSelectsNextEvidenceAndPersistsHistory(t *testing.T)
 	state := json.RawMessage(`{"concept_id":"c1","evidence_states":[{"concept_id":"c1","evidence_id":"e1","status":"unverified","level":0,"stability_observations":[]}]}`)
 	repo := &learningStateRepoStub{concept: state}
 	bundle := rotation.ContentBundle{
-		Concepts:     []mastery.Concept{{ID: "c1", Title: "Concept", Definition: mastery.ConceptDefinition{Evidence: []mastery.EvidenceDefinition{{ID: "e1"}}, SuitableMechanics: []string{"m1"}}}},
+		Concepts:     []mastery.Concept{{ID: "c1", Title: "Concept", Definition: mastery.ConceptDefinition{Evidence: []mastery.EvidenceDefinition{{ID: "e1", Sufficiency: mastery.SufficiencyPolicy{Window: 1, MinSuccesses: 1}}}, SuitableMechanics: []string{"m1"}}}},
 		Capabilities: []rotation.MechanicCapability{{MechanicID: "m1", EvidenceID: "e1", MaxLevel: 1}},
 		Variants:     []rotation.Variant{{ID: "v1", ConceptID: "c1", MechanicID: "m1", TargetEvidence: "e1", TargetLevel: 1, Version: "1.0", Status: "published"}},
 	}
@@ -242,6 +268,50 @@ func TestLearningStateHandlerPersistsEvidenceSelectionAndPreservesVariantChoice(
 	}
 }
 
+func TestNextTaskRebuildsConceptStateFromHistoryBeforeSelection(t *testing.T) {
+	baseRepo := &learningStateRepoStub{}
+	repo := &projectingLearningStateRepoStub{learningStateRepoStub: baseRepo}
+	bundle := rotation.ContentBundle{
+		Concepts: []mastery.Concept{{
+			ID: "c1", Title: "Concept",
+			Definition: mastery.ConceptDefinition{
+				Version: "1.0.0", Description: "Test concept definition",
+				Evidence: []mastery.EvidenceDefinition{{
+					ID: "e1", Title: "Evidence", Description: "Test evidence",
+					Levels: []mastery.EvidenceLevelDefinition{
+						{Level: 1, Title: "Level 1", Description: "Level 1"},
+						{Level: 2, Title: "Level 2", Description: "Level 2"},
+						{Level: 3, Title: "Level 3", Description: "Level 3"},
+						{Level: 4, Title: "Level 4", Description: "Level 4"},
+						{Level: 5, Title: "Level 5", Description: "Level 5"},
+					},
+					Sufficiency: mastery.SufficiencyPolicy{Window: 1, MinSuccesses: 1},
+				}},
+				RequiredEvidence: []mastery.RequiredEvidence{{EvidenceID: "e1", RequiredLevel: 1}},
+				SuitableMechanics: []string{"m1"},
+			},
+		}},
+		Capabilities: []rotation.MechanicCapability{{MechanicID: "m1", EvidenceID: "e1", MaxLevel: 1}},
+		Variants:     []rotation.Variant{{ID: "v1", ConceptID: "c1", MechanicID: "m1", TargetEvidence: "e1", TargetLevel: 1, Difficulty: 1, Version: "1.0.0", Status: "published", Payload: map[string]any{"course_id": "course-a", "exercise_id": "exercise-a"}}},
+	}
+	launcher := &taskLauncherStub{}
+	h := &LearningStateHandler{Repository: repo, TaskLauncher: launcher, ContentBundles: map[string]rotation.ContentBundle{"c1": bundle}}
+	body := `{"event_id":"select-projected","task_event_id":"task-event-projected","task_instance_id":"task-projected","progression_mode":"REINFORCE","now":"2026-11-20T10:00:00Z","created_at":"2026-11-20T10:00:00Z"}`
+	request := httptest.NewRequest(http.MethodPost, "/api/v1/learning-state/concepts/c1/next-task", strings.NewReader(body))
+	request.Header.Set("X-Session-Id", "activity-1")
+	response := httptest.NewRecorder()
+	h.ServeHTTP(response, request)
+	if response.Code != http.StatusCreated {
+		t.Fatalf("status=%d body=%s", response.Code, response.Body.String())
+	}
+	if repo.projectCalls != 1 || repo.lastSession != "activity-1" {
+		t.Fatalf("ConceptState projection was not run for the activity session: calls=%d session=%q", repo.projectCalls, repo.lastSession)
+	}
+	if !strings.Contains(response.Body.String(), `"status":"created"`) {
+		t.Fatalf("expected a created TaskInstance after projection: %s", response.Body.String())
+	}
+}
+
 func TestLearningStateHandlerCreatesAndPersistsReproducibleTaskInstance(t *testing.T) {
 	state := json.RawMessage(`{"concept_id":"c1","evidence_states":[{"concept_id":"c1","evidence_id":"e1","status":"unverified","level":0,"stability_observations":[]}]}`)
 	repo := &learningStateRepoStub{concept: state}
@@ -264,6 +334,27 @@ func TestLearningStateHandlerCreatesAndPersistsReproducibleTaskInstance(t *testi
 		if !strings.Contains(response.Body.String(), expected) {
 			t.Fatalf("response missing %s: %s", expected, response.Body.String())
 		}
+	}
+	var envelope struct {
+		TaskInstance struct {
+			ID string `json:"id"`
+		} `json:"task_instance"`
+		Runtime struct {
+			TaskInstanceID string `json:"task_instance_id"`
+		} `json:"runtime"`
+		HistoryRecord struct {
+			Payload struct {
+				TaskInstance struct {
+					ID string `json:"id"`
+				} `json:"task_instance"`
+			} `json:"payload"`
+		} `json:"history_record"`
+	}
+	if err := json.Unmarshal(response.Body.Bytes(), &envelope); err != nil {
+		t.Fatalf("decode next-task response: %v", err)
+	}
+	if envelope.TaskInstance.ID != "task-1" || envelope.Runtime.TaskInstanceID != envelope.TaskInstance.ID || envelope.HistoryRecord.Payload.TaskInstance.ID != envelope.TaskInstance.ID {
+		t.Fatalf("TaskInstance identity diverged across response, Runtime, and History: task=%q runtime=%q history=%q", envelope.TaskInstance.ID, envelope.Runtime.TaskInstanceID, envelope.HistoryRecord.Payload.TaskInstance.ID)
 	}
 	if len(repo.history) != 2 || repo.history[0].EventType != "evidence_selected" || repo.history[1].EventType != "task_instance_created" {
 		t.Fatalf("expected selection and TaskInstance History, got %#v", repo.history)

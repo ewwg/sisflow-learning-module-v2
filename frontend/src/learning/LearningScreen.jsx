@@ -12,7 +12,7 @@ import "./styles/index.css";
 
 export default function LearningScreen() {
     const { id } = useParams();
-  
+
     const [searchParams, setSearchParams] = useSearchParams();
     const currentUnitId = useRef(null);
     const jumpProcessed = useRef(null);   // ← добавить
@@ -34,6 +34,10 @@ export default function LearningScreen() {
     const [assessment, setAssessment] = useState({ operations: [], totalAttempts: 0, totalCorrect: 0 });
     const [progress, setProgress] = useState({ units: [], completed: 0, skipped: 0, incomplete: 0, incorrect: 0, total: 0 });
     const [unit, setUnit] = useState(null);
+    const [taskInstanceBinding, setTaskInstanceBinding] = useState(null);
+    const [adaptivePending, setAdaptivePending] = useState(false);
+    const [adaptiveChoice, setAdaptiveChoice] = useState(null);
+    const [adaptiveNotice, setAdaptiveNotice] = useState(null);
     const [state, setState] = useState("active");
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState(null);
@@ -54,6 +58,9 @@ export default function LearningScreen() {
         setAssessment(data.assessment ?? { operations: [], totalAttempts: 0, totalCorrect: 0 });
         setProgress(data.progress ?? { units: [], completed: 0, skipped: 0, incomplete: 0, incorrect: 0, total: 0 });
         setUnit(data.unit ?? null);
+        if (data.task_instance_id && data.unit?.id) {
+            setTaskInstanceBinding({ id: data.task_instance_id, unitId: data.unit.id });
+        }
         setState(data.state ?? "active");
 
         if (data.unit?.id && id) {
@@ -207,6 +214,124 @@ export default function LearningScreen() {
         };
     }, [setGlobalUnit, setCourseID, setHeaderOverride]);
 
+    async function launchAdaptiveTask(variantID = null, existingRequest = null) {
+        const treeUnit = courseTree?.units?.find((item) => item.id === unit?.id);
+        const conceptID = treeUnit?.learning?.concept_id;
+        if (!conceptID || adaptivePending) return;
+
+        setAdaptivePending(true);
+        setAdaptiveNotice(null);
+        setError(null);
+        let adaptiveEventContext = null;
+        try {
+            const activitySessionId = await startActivitySession();
+            await flushActivityTelemetry();
+            const request = existingRequest || (() => {
+                const id = globalThis.crypto?.randomUUID?.() || `sisflow-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+                const createdAt = new Date().toISOString();
+                return {
+                    event_id: `selection-${id}`,
+                    task_event_id: `task-event-${id}`,
+                    task_instance_id: `task-${id}`,
+                    progression_mode: "ADVANCE",
+                    seed: Math.floor(Math.random() * 4294967296),
+                    created_at: createdAt,
+                    now: createdAt,
+                };
+            })();
+            const requestPayload = variantID ? { ...request, variant_id: variantID } : request;
+            const eventContext = {
+                course_id: id,
+                unit_id: unit?.id ?? null,
+                concept_id: conceptID,
+                request_event_id: request.event_id,
+                task_event_id: request.task_event_id,
+                requested_task_instance_id: request.task_instance_id,
+                selected_variant_id: variantID || null,
+                progression_mode: request.progression_mode,
+            };
+            adaptiveEventContext = eventContext;
+            trackActivityEvent("adaptive_task_requested", eventContext);
+            void flushActivityTelemetry().catch((telemetryError) => {
+                console.error("Could not flush adaptive task request telemetry:", telemetryError);
+            });
+
+            const data = await apiFetch(
+                `/api/v1/learning-state/concepts/${encodeURIComponent(conceptID)}/next-task`,
+                {
+                    method: "POST",
+                    headers: { "X-Session-Id": activitySessionId },
+                    json: requestPayload,
+                }
+            );
+
+            if (data?.status === "variant_selection_required") {
+                trackActivityEvent("adaptive_task_variant_selection_required", {
+                    ...eventContext,
+                    eligible_variant_ids: data.eligible_variant_ids || [],
+                    selection_status: data.selection?.status ?? null,
+                });
+                void flushActivityTelemetry().catch((telemetryError) => {
+                    console.error("Could not flush adaptive variant-selection telemetry:", telemetryError);
+                });
+                setAdaptiveChoice({ request, variantIDs: data.eligible_variant_ids || [] });
+                setAdaptiveNotice("Для выбранного Evidence доступно несколько вариантов задания. Выбери один.");
+                return;
+            }
+            if (data?.status !== "created" || !data.runtime) {
+                trackActivityEvent("adaptive_task_not_created", {
+                    ...eventContext,
+                    response_status: data?.status || "unknown",
+                    selection_status: data?.selection?.status ?? null,
+                });
+                void flushActivityTelemetry().catch((telemetryError) => {
+                    console.error("Could not flush adaptive task response telemetry:", telemetryError);
+                });
+                setAdaptiveChoice(null);
+                setAdaptiveNotice(`Адаптивное задание пока не создано: ${data?.status || "неизвестный статус"}.`);
+                return;
+            }
+
+            const createdTaskInstanceID = data.task_instance?.id || data.runtime?.task_instance_id || null;
+            trackActivityEvent("adaptive_task_created", {
+                ...eventContext,
+                selected_variant_id: data.variant?.id || variantID || null,
+                task_instance_id: createdTaskInstanceID,
+                course_id: data.course_id || id,
+                exercise_id: data.exercise_id || data.runtime?.unit?.exerciseId || null,
+                variant_id: data.variant?.id || variantID || null,
+                runtime_unit_id: data.runtime?.unit?.id || null,
+                history_sequence: data.history_record?.sequence ?? null,
+            });
+            applyResponse(data.runtime);
+            void flushActivityTelemetry().catch((telemetryError) => {
+                console.error("Could not flush adaptive task creation telemetry:", telemetryError);
+            });
+            setAdaptiveChoice(null);
+            setAdaptiveNotice(null);
+            if (data.runtime.unit?.id) {
+                jumpProcessed.current = data.runtime.unit.id;
+                const next = new URLSearchParams(searchParams);
+                next.set("unit", data.runtime.unit.id);
+                setSearchParams(next, { replace: true });
+            }
+        } catch (err) {
+            trackActivityEvent("adaptive_task_failed", {
+                ...(adaptiveEventContext || {}),
+                course_id: id,
+                unit_id: unit?.id ?? null,
+                concept_id: courseTree?.units?.find((item) => item.id === unit?.id)?.learning?.concept_id ?? null,
+                error: err?.message || "unknown error",
+            });
+            void flushActivityTelemetry().catch((telemetryError) => {
+                console.error("Could not flush adaptive task failure telemetry:", telemetryError);
+            });
+            setAdaptiveNotice(err.message || "Не удалось запустить адаптивное задание");
+        } finally {
+            setAdaptivePending(false);
+        }
+    }
+
     async function handleAction(action, input = {}) {
         setError(null);
         try {
@@ -289,12 +414,15 @@ export default function LearningScreen() {
 
     const layout = screen.layout ?? {};
     const elements = Array.isArray(screen.elements) ? screen.elements : [];
+    const activeTreeUnit = courseTree?.units?.find((item) => item.id === unit?.id);
+    const adaptiveLearningBinding = activeTreeUnit?.learning;
     const telemetryContext = {
         course_id: id || null,
         unit_id: unit?.id ?? null,
         exercise_id: unit?.exerciseId ?? null,
         content_id: unit?.contentId ?? null,
         screen_id: screen?.id ?? unit?.screenId ?? null,
+        task_instance_id: taskInstanceBinding?.unitId === unit?.id ? taskInstanceBinding.id : null,
     };
 
     return (
@@ -303,6 +431,34 @@ export default function LearningScreen() {
             <LearningReportPanel courseId={id} />
             <ProgressPanel progress={progress} />
             <AssessmentPanel assessment={assessment} />
+            {adaptiveLearningBinding?.concept_id && (
+                <section className="learning-adaptive-launch" aria-label="Адаптивное задание">
+                    <button
+                        type="button"
+                        className="learning-button learning-button--secondary"
+                        onClick={() => launchAdaptiveTask()}
+                        disabled={adaptivePending}
+                    >
+                        {adaptivePending ? "Подбираю задание…" : "Подобрать адаптивное задание"}
+                    </button>
+                    {adaptiveNotice && <p role="status">{adaptiveNotice}</p>}
+                    {adaptiveChoice?.variantIDs?.length > 0 && (
+                        <div className="learning-adaptive-launch__choices">
+                            {adaptiveChoice.variantIDs.map((variantID) => (
+                                <button
+                                    key={variantID}
+                                    type="button"
+                                    className="learning-button learning-button--secondary"
+                                    onClick={() => launchAdaptiveTask(variantID, adaptiveChoice.request)}
+                                    disabled={adaptivePending}
+                                >
+                                    {variantID}
+                                </button>
+                            ))}
+                        </div>
+                    )}
+                </section>
+            )}
             <div className="learning-page__inner">
                 <FeedbackBanner feedback={feedback} onDismiss={() => setFeedback(null)} />
                 <div className="learning-card" key={`${id ?? "course"}:${unit?.id ?? "unit"}:${screen?.id ?? "screen"}`}>

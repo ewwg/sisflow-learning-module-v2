@@ -57,7 +57,7 @@ func (a *learningApp) LaunchTask(ctx context.Context, sessionID, courseID, exerc
 		if existingUnit != unitID {
 			return nil, fmt.Errorf("task_instance_id %q was already used for another exercise", taskInstanceID)
 		}
-		return learningRuntimeResponse(courseID, session.Runtime)
+		return learningRuntimeResponseWithTaskInstance(courseID, session.Runtime, taskInstanceID)
 	}
 
 	if err := ctx.Err(); err != nil {
@@ -100,7 +100,24 @@ func (a *learningApp) LaunchTask(ctx context.Context, sessionID, courseID, exerc
 		// Evidence projection is likewise retried by the next learning request.
 		log.Printf("sync adaptive task EvidenceObservations session=%q course=%q: %v", sessionID, courseID, err)
 	}
-	return learningRuntimeResponse(courseID, session.Runtime)
+	return learningRuntimeResponseWithTaskInstance(courseID, session.Runtime, taskInstanceID)
+}
+
+func learningRuntimeResponseWithTaskInstance(courseID string, rt *learningruntime.LearningRuntime, taskInstanceID string) (json.RawMessage, error) {
+	body, err := learningRuntimeResponse(courseID, rt)
+	if err != nil {
+		return nil, err
+	}
+	var response map[string]any
+	if err := json.Unmarshal(body, &response); err != nil {
+		return nil, fmt.Errorf("decode LearningRuntime response: %w", err)
+	}
+	response["task_instance_id"] = taskInstanceID
+	encoded, err := json.Marshal(response)
+	if err != nil {
+		return nil, fmt.Errorf("encode LearningRuntime response with TaskInstance: %w", err)
+	}
+	return encoded, nil
 }
 
 func exerciseUnitID(rt *learningruntime.LearningRuntime, exerciseID string) (string, error) {

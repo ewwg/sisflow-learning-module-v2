@@ -27,7 +27,8 @@ func RebuildEvidenceReviewStateFromHistory(conceptID, evidenceID string, records
 	if strings.TrimSpace(conceptID) == "" || strings.TrimSpace(evidenceID) == "" {
 		return EvidenceReviewState{}, errors.New("concept_id and evidence_id are required")
 	}
-	if _, err := parseTime(now, "now"); err != nil {
+	nowTime, err := parseTime(now, "now")
+	if err != nil {
 		return EvidenceReviewState{}, err
 	}
 	var previousSequence int64
@@ -51,8 +52,12 @@ func RebuildEvidenceReviewStateFromHistory(conceptID, evidenceID string, records
 			return EvidenceReviewState{}, fmt.Errorf("duplicate SRS History event_id: %s", record.EventID)
 		}
 		seen[record.EventID] = struct{}{}
-		if _, err := parseTime(record.OccurredAt, "History occurred_at"); err != nil {
+		occurredAt, err := parseTime(record.OccurredAt, "History occurred_at")
+		if err != nil {
 			return EvidenceReviewState{}, fmt.Errorf("SRS History event %s: %w", record.EventID, err)
+		}
+		if occurredAt.After(nowTime) {
+			return EvidenceReviewState{}, fmt.Errorf("SRS History event %s occurs after now", record.EventID)
 		}
 		relevant = append(relevant, record)
 	}

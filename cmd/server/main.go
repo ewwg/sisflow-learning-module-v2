@@ -552,7 +552,7 @@ func loadPhotoChoiceTelemetry(ctx context.Context, db *sql.DB, sessionID, course
 		FROM public.telemetry_events
 		WHERE session_id = $1
 		  AND payload->>'course_id' = $2
-		  AND (LOWER(event_type) LIKE '%photo_choice_%' OR LOWER(event_type) LIKE 'exercise_%' OR LOWER(event_type) IN ('learning_hint_requested','learning_hint_used'))
+		  AND (LOWER(event_type) LIKE '%photo_choice_%' OR LOWER(event_type) LIKE 'exercise_%' OR LOWER(event_type) LIKE 'adaptive_task_%' OR LOWER(event_type) IN ('learning_hint_requested','learning_hint_used'))
 		ORDER BY created_at ASC
 	`, sessionID, courseID)
 	if err != nil {

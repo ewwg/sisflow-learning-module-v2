@@ -200,3 +200,36 @@ func TestInvalidStabilityWindowIsRejected(t *testing.T) {
 		t.Fatal("expected invalid stability window error")
 	}
 }
+
+func TestReinforceUsesLatestEvidencePerformanceAfterDueAndStatus(t *testing.T) {
+	r := req()
+	r.Bundle = bundle("e1", "e2")
+	r.ConceptState = state("e1", "e2")
+	r.Performance = []EvidencePerformanceRecord{
+		{EvidenceID: "e1", OccurredAt: "2026-11-18T09:00:00Z", AttemptsOnScreen: 1},
+		{EvidenceID: "e2", OccurredAt: "2026-11-18T09:00:00Z", AttemptsOnScreen: 3, ConsecutiveWrong: 2, HintsUsed: 1},
+	}
+	got, err := SelectEvidenceForTraining(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Status != "selected" || got.Candidate == nil || got.Candidate.EvidenceID != "e2" {
+		t.Fatalf("reinforcement should prioritize the higher-friction Evidence among equal due/status candidates: %#v", got)
+	}
+}
+
+func TestPerformanceDoesNotOverrideDuePriorityOutsideReinforce(t *testing.T) {
+	r := req()
+	r.Bundle = bundle("e1", "e2")
+	r.ConceptState = state("e1", "e2")
+	r.ProgressionMode = mastery.ProgressionAdvance
+	r.ReviewStates = []srs.EvidenceReviewState{review("e1", "2026-11-19T10:00:00Z"), review("e2", "2026-11-18T09:00:00Z")}
+	r.Performance = []EvidencePerformanceRecord{{EvidenceID: "e1", OccurredAt: "2026-11-18T09:00:00Z", ConsecutiveWrong: 8, HintsUsed: 5}}
+	got, err := SelectEvidenceForTraining(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Candidate == nil || got.Candidate.EvidenceID != "e2" {
+		t.Fatalf("performance must not override due ordering: %#v", got)
+	}
+}

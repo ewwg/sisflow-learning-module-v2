@@ -25,7 +25,7 @@ export default function useExerciseTelemetry({ exerciseType, elementId, data = {
     // A task element ID is often intentionally reused by a course template.
     // A mount-scoped token makes every rendered instance unambiguous.
     const mountId = React.useRef(makeId()).current;
-    const taskInstanceId = [courseId, unitId, exerciseId, elementId, mountId].filter(Boolean).join(":");
+    const taskInstanceId = telemetryContext.task_instance_id ?? [courseId, unitId, exerciseId, elementId, mountId].filter(Boolean).join(":");
     const startedAt = React.useRef(Date.now());
     const taskOpenedPerf = React.useRef(typeof performance !== "undefined" ? performance.now() : Date.now());
     const startedPerf = React.useRef(taskOpenedPerf.current);

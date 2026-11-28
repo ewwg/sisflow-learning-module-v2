@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -85,11 +86,12 @@ func TestPhotoChoiceAnalysisEightSubmissionsFrom500000Report(t *testing.T) {
 }
 
 type photoChoiceFixtureConnector struct {
-	rows [][]driver.Value
+	rows  [][]driver.Value
+	query *string
 }
 
 func (c photoChoiceFixtureConnector) Connect(context.Context) (driver.Conn, error) {
-	return &photoChoiceFixtureConn{rows: c.rows}, nil
+	return &photoChoiceFixtureConn{rows: c.rows, query: c.query}, nil
 }
 
 func (c photoChoiceFixtureConnector) Driver() driver.Driver { return photoChoiceFixtureDriver{} }
@@ -101,7 +103,8 @@ func (photoChoiceFixtureDriver) Open(string) (driver.Conn, error) {
 }
 
 type photoChoiceFixtureConn struct {
-	rows [][]driver.Value
+	rows  [][]driver.Value
+	query *string
 }
 
 func (c *photoChoiceFixtureConn) Prepare(string) (driver.Stmt, error) {
@@ -111,7 +114,10 @@ func (c *photoChoiceFixtureConn) Close() error { return nil }
 func (c *photoChoiceFixtureConn) Begin() (driver.Tx, error) {
 	return nil, errors.New("transactions are not supported")
 }
-func (c *photoChoiceFixtureConn) QueryContext(context.Context, string, []driver.NamedValue) (driver.Rows, error) {
+func (c *photoChoiceFixtureConn) QueryContext(_ context.Context, query string, _ []driver.NamedValue) (driver.Rows, error) {
+	if c.query != nil {
+		*c.query = query
+	}
 	return &photoChoiceFixtureRows{rows: c.rows}, nil
 }
 
@@ -196,5 +202,40 @@ func TestLoadPhotoChoiceTelemetryFromReport6Fixture(t *testing.T) {
 	}
 	if recognized != 9 {
 		t.Fatalf("expected all 9 submissions to be recognized by SQL report loader, got %d", recognized)
+	}
+}
+
+func TestLoadPhotoChoiceTelemetryIncludesAdaptiveTaskLifecycle(t *testing.T) {
+	rows := [][]driver.Value{
+		{"adaptive_task_requested", []byte(`{"course_id":"course-a","unit_id":"unit-a","concept_id":"concept-a","request_event_id":"selection-1","requested_task_instance_id":"task-1"}`), time.Unix(1, 0)},
+		{"adaptive_task_variant_selection_required", []byte(`{"course_id":"course-a","unit_id":"unit-a","eligible_variant_ids":["variant-a","variant-b"]}`), time.Unix(2, 0)},
+		{"adaptive_task_created", []byte(`{"course_id":"course-a","unit_id":"unit-a","task_instance_id":"task-1","exercise_id":"exercise-a","variant_id":"variant-a"}`), time.Unix(3, 0)},
+		{"adaptive_task_failed", []byte(`{"course_id":"course-a","unit_id":"unit-a","error":"runtime unavailable"}`), time.Unix(4, 0)},
+	}
+	var query string
+	db := sql.OpenDB(photoChoiceFixtureConnector{rows: rows, query: &query})
+	defer db.Close()
+
+	events, attempts, err := loadPhotoChoiceTelemetry(context.Background(), db, "activity-session", "course-a")
+	if err != nil {
+		t.Fatalf("load adaptive task telemetry: %v", err)
+	}
+	if !strings.Contains(strings.ToLower(query), "like 'adaptive_task_%'") {
+		t.Fatalf("report query does not load adaptive task lifecycle events: %s", query)
+	}
+	if len(events) != 4 {
+		t.Fatalf("expected all four adaptive lifecycle events in report telemetry, got %d: %+v", len(events), events)
+	}
+	want := []string{"adaptive_task_requested", "adaptive_task_variant_selection_required", "adaptive_task_created", "adaptive_task_failed"}
+	for i, event := range events {
+		if event.Type != want[i] {
+			t.Errorf("event[%d] type = %q, want %q", i, event.Type, want[i])
+		}
+		if event.Payload["course_id"] != "course-a" {
+			t.Errorf("event[%d] lost course scope: %+v", i, event.Payload)
+		}
+	}
+	if len(attempts) != 0 {
+		t.Fatalf("adaptive lifecycle events must not create PhotoSingleChoice attempts: %+v", attempts)
 	}
 }

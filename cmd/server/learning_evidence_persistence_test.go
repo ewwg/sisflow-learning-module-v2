@@ -175,7 +175,6 @@ func TestPersistEvidenceObservationCandidateRejectsConflictingReplay(t *testing.
 	}
 }
 
-
 func TestPersistEvidenceObservationCandidatePreservesPartialFSRSGrade(t *testing.T) {
 	createdAt := time.Date(2026, 11, 27, 10, 0, 0, 123456000, time.UTC)
 	makeEvent := func(grade int) learningruntime.Event {
@@ -197,7 +196,9 @@ func TestPersistEvidenceObservationCandidatePreservesPartialFSRSGrade(t *testing
 		t.Fatal(err)
 	}
 	review := repo.events["srs-review:partial-attempt"]
-	var payload struct { Grade int `json:"grade"` }
+	var payload struct {
+		Grade int `json:"grade"`
+	}
 	if err := json.Unmarshal(review.Payload, &payload); err != nil {
 		t.Fatal(err)
 	}
@@ -212,5 +213,52 @@ func TestPersistEvidenceObservationCandidatePreservesPartialFSRSGrade(t *testing
 	}
 	if len(repo.events) != 2 {
 		t.Fatalf("conflicting SRS replay must not append events, got %d", len(repo.events))
+	}
+}
+
+func TestPersistEvidenceObservationCandidatePersistsPerformanceSeparately(t *testing.T) {
+	createdAt := time.Date(2026, 11, 27, 10, 0, 0, 0, time.UTC)
+	event := learningruntime.Event{Type: "evidence_observation_candidate", Payload: map[string]any{
+		"valid": true, "evaluation_mode": "backend", "review_grade": 1,
+		"performance": learningruntime.MetricsSnapshot{AttemptsOnScreen: 3, ConsecutiveWrong: 2, HintsUsed: 1, SkipsUsed: 0},
+		"observation": map[string]any{"id": "observation:perf-1", "concept_id": "c1", "evidence_id": "e1", "variant_id": "v1", "attempt_id": "perf-1", "target_level": 1, "observed_level": 0, "success": false, "created_at": createdAt.Format(time.RFC3339Nano)},
+	}}
+	repo := &memoryEvidenceHistory{}
+	if err := persistEvidenceObservationCandidates(context.Background(), repo, "activity-1", []learningruntime.Event{event}); err != nil {
+		t.Fatal(err)
+	}
+	record, ok := repo.events["evidence-performance:perf-1"]
+	if !ok {
+		t.Fatal("expected separate evidence_performance_recorded event")
+	}
+	if record.EventType != "evidence_performance_recorded" || record.ConceptID != "c1" || record.EvidenceID != "e1" {
+		t.Fatalf("unexpected performance history: %+v", record)
+	}
+	var payload struct {
+		Performance learningruntime.MetricsSnapshot `json:"performance"`
+	}
+	if err := json.Unmarshal(record.Payload, &payload); err != nil {
+		t.Fatal(err)
+	}
+	if payload.Performance.AttemptsOnScreen != 3 || payload.Performance.ConsecutiveWrong != 2 || payload.Performance.HintsUsed != 1 {
+		t.Fatalf("metrics snapshot not preserved: %+v", payload.Performance)
+	}
+}
+
+func TestPersistEvidencePerformanceRejectsConflictingReplay(t *testing.T) {
+	createdAt := time.Date(2026, 11, 27, 10, 0, 0, 0, time.UTC)
+	makeEvent := func(hints int) learningruntime.Event {
+		return learningruntime.Event{Type: "evidence_observation_candidate", Payload: map[string]any{
+			"valid": true, "evaluation_mode": "backend", "review_grade": 1,
+			"performance": learningruntime.MetricsSnapshot{AttemptsOnScreen: 2, ConsecutiveWrong: 1, HintsUsed: hints},
+			"observation": map[string]any{"id": "observation:conflict", "concept_id": "c1", "evidence_id": "e1", "variant_id": "v1", "attempt_id": "conflict", "target_level": 1, "observed_level": 0, "success": false, "created_at": createdAt.Format(time.RFC3339Nano)},
+		}}
+	}
+	repo := &memoryEvidenceHistory{}
+	if err := persistEvidenceObservationCandidates(context.Background(), repo, "activity-1", []learningruntime.Event{makeEvent(1)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := persistEvidenceObservationCandidates(context.Background(), repo, "activity-1", []learningruntime.Event{makeEvent(2)}); err == nil {
+		t.Fatal("expected conflicting performance replay to fail")
 	}
 }

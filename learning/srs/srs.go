@@ -160,8 +160,12 @@ func ReviewEvidence(current EvidenceReviewState, grade ReviewGrade, reviewedAt s
 	if err != nil {
 		return EvidenceReviewState{}, err
 	}
-	if _, err := parseTime(current.UpdatedAt, "current.updated_at"); err != nil {
+	updatedAt, err := parseTime(current.UpdatedAt, "current.updated_at")
+	if err != nil {
 		return EvidenceReviewState{}, err
+	}
+	if reviewed.Before(updatedAt) {
+		return EvidenceReviewState{}, errors.New("reviewedAt cannot precede current.updated_at")
 	}
 	var elapsed float64
 	if current.LastReviewedAt != nil {

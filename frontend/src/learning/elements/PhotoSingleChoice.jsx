@@ -50,7 +50,7 @@ export default function PhotoSingleChoice({
     const submitted = Boolean(evaluation);
     const mountIdRef = React.useRef(createAttemptId());
     const exerciseId = telemetryContext.exercise_id ?? data.exerciseId ?? null;
-    const taskIdentity = [telemetryContext.course_id, telemetryContext.unit_id, exerciseId, id, mountIdRef.current].filter(Boolean).join(":");
+    const taskIdentity = telemetryContext.task_instance_id ?? [telemetryContext.course_id, telemetryContext.unit_id, exerciseId, id, mountIdRef.current].filter(Boolean).join(":");
 
     // Client telemetry supplements (does not duplicate) authoritative Learning Runtime events.
     const taskId = String(data.taskId ?? data.exerciseId ?? exerciseId ?? id);

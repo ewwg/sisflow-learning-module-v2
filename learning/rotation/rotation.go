@@ -56,14 +56,24 @@ type EvidenceSelectionRecord struct {
 	SelectedAt string `json:"selected_at"`
 }
 
+type EvidencePerformanceRecord struct {
+	EvidenceID       string `json:"evidence_id"`
+	OccurredAt       string `json:"occurred_at"`
+	AttemptsOnScreen int    `json:"attempts_on_screen"`
+	ConsecutiveWrong int    `json:"consecutive_wrong"`
+	HintsUsed        int    `json:"hints_used"`
+	SkipsUsed        int    `json:"skips_used"`
+}
+
 type RotationRequest struct {
-	Bundle              ContentBundle             `json:"bundle"`
-	ConceptState        mastery.ConceptState      `json:"concept_state"`
-	ReviewStates        []srs.EvidenceReviewState `json:"review_states"`
-	ProgressionMode     mastery.ProgressionMode   `json:"progression_mode"`
-	Now                 string                    `json:"now"`
-	History             []EvidenceSelectionRecord `json:"history,omitempty"`
-	StabilityWindowSize int                       `json:"stability_window_size,omitempty"`
+	Bundle              ContentBundle               `json:"bundle"`
+	ConceptState        mastery.ConceptState        `json:"concept_state"`
+	ReviewStates        []srs.EvidenceReviewState   `json:"review_states"`
+	ProgressionMode     mastery.ProgressionMode     `json:"progression_mode"`
+	Now                 string                      `json:"now"`
+	History             []EvidenceSelectionRecord   `json:"history,omitempty"`
+	Performance         []EvidencePerformanceRecord `json:"performance,omitempty"`
+	StabilityWindowSize int                         `json:"stability_window_size,omitempty"`
 }
 
 type TrainerRequest struct {
@@ -118,6 +128,7 @@ type rankedCandidate struct {
 	dueRank, statusRank int
 	lastSelected        time.Time
 	count               int
+	friction            int
 }
 
 func parseDate(value, field string) (time.Time, error) {
@@ -267,6 +278,24 @@ func SelectEvidenceForTraining(request RotationRequest) (RotationResult, error) 
 		}
 		history[record.EvidenceID] = item
 	}
+	performanceByEvidence := make(map[string]EvidencePerformanceRecord)
+	performanceAt := make(map[string]time.Time)
+	for _, record := range request.Performance {
+		ts, parseErr := parseDate(record.OccurredAt, "performance."+record.EvidenceID+".occurred_at")
+		if parseErr != nil {
+			return RotationResult{}, parseErr
+		}
+		if ts.After(now) {
+			return RotationResult{}, errors.New("performance record cannot be in the future")
+		}
+		if record.AttemptsOnScreen < 0 || record.ConsecutiveWrong < 0 || record.HintsUsed < 0 || record.SkipsUsed < 0 {
+			return RotationResult{}, errors.New("performance metrics cannot be negative")
+		}
+		if previous, ok := performanceAt[record.EvidenceID]; !ok || ts.After(previous) {
+			performanceAt[record.EvidenceID] = ts
+			performanceByEvidence[record.EvidenceID] = record
+		}
+	}
 	reviews := make(map[string]srs.EvidenceReviewState)
 	for _, review := range request.ReviewStates {
 		if review.ConceptID != concept.ID {
@@ -339,7 +368,12 @@ func SelectEvidenceForTraining(request RotationRequest) (RotationResult, error) 
 		if state.Status == "unverified" {
 			statusRank = 0
 		}
-		ranked = append(ranked, rankedCandidate{candidate, dueRank, statusRank, lastTime, h.count})
+		performance := performanceByEvidence[definition.ID]
+		friction := performance.ConsecutiveWrong*3 + performance.HintsUsed*2 + performance.SkipsUsed*2
+		if performance.AttemptsOnScreen > 1 {
+			friction += performance.AttemptsOnScreen - 1
+		}
+		ranked = append(ranked, rankedCandidate{candidate: candidate, dueRank: dueRank, statusRank: statusRank, lastSelected: lastTime, count: h.count, friction: friction})
 	}
 	result := RotationResult{RequestedMode: request.ProgressionMode, Rejections: rejections}
 	if len(ranked) == 0 {
@@ -354,6 +388,12 @@ func SelectEvidenceForTraining(request RotationRequest) (RotationResult, error) 
 		if a.statusRank != b.statusRank {
 			return a.statusRank < b.statusRank
 		}
+		// In REINFORCE, prioritize the Evidence that most recently showed
+		// observable learning friction. Metrics are a tie-breaker after due
+		// and verification status; they never override mastery or SRS.
+		if request.ProgressionMode == mastery.ProgressionReinforce && a.friction != b.friction {
+			return a.friction > b.friction
+		}
 		if !a.lastSelected.Equal(b.lastSelected) {
 			return a.lastSelected.Before(b.lastSelected)
 		}
@@ -366,7 +406,7 @@ func SelectEvidenceForTraining(request RotationRequest) (RotationResult, error) 
 	best := ranked[0]
 	tied := make([]RotationCandidate, 0)
 	for _, item := range ranked {
-		if item.dueRank == best.dueRank && item.statusRank == best.statusRank && item.lastSelected.Equal(best.lastSelected) && item.count == best.count {
+		if item.dueRank == best.dueRank && item.statusRank == best.statusRank && item.lastSelected.Equal(best.lastSelected) && item.count == best.count && (request.ProgressionMode != mastery.ProgressionReinforce || item.friction == best.friction) {
 			tied = append(tied, item.candidate)
 		}
 	}

@@ -99,6 +99,7 @@ func SelectNextEvidenceForTraining(ctx context.Context, request SelectNextEviden
 	}
 
 	history := make([]rotation.EvidenceSelectionRecord, 0)
+	performance := make([]rotation.EvidencePerformanceRecord, 0)
 	var existingEvent *learningstore.HistoryRecord
 	var after int64
 	for {
@@ -118,6 +119,20 @@ func SelectNextEvidenceForTraining(ctx context.Context, request SelectNextEviden
 			if record.EventType == "evidence_selected" && record.ConceptID == request.ConceptID {
 				history = append(history, rotation.EvidenceSelectionRecord{EvidenceID: record.EvidenceID, SelectedAt: record.OccurredAt.UTC().Format("2006-01-02T15:04:05.000Z")})
 			}
+			if record.EventType == "evidence_performance_recorded" && record.ConceptID == request.ConceptID {
+				var payload struct {
+					Performance struct {
+						AttemptsOnScreen int `json:"attemptsOnScreen"`
+						ConsecutiveWrong int `json:"consecutiveWrong"`
+						HintsUsed        int `json:"hintsUsed"`
+						SkipsUsed        int `json:"skipsUsed"`
+					} `json:"performance"`
+				}
+				if decodeErr := json.Unmarshal(record.Payload, &payload); decodeErr != nil {
+					return SelectNextEvidenceResult{}, fmt.Errorf("decode Evidence performance %s: %w", record.EvidenceID, decodeErr)
+				}
+				performance = append(performance, rotation.EvidencePerformanceRecord{EvidenceID: record.EvidenceID, OccurredAt: record.OccurredAt.UTC().Format(time.RFC3339Nano), AttemptsOnScreen: payload.Performance.AttemptsOnScreen, ConsecutiveWrong: payload.Performance.ConsecutiveWrong, HintsUsed: payload.Performance.HintsUsed, SkipsUsed: payload.Performance.SkipsUsed})
+			}
 		}
 		if len(page) < historyPageSize {
 			break
@@ -126,7 +141,7 @@ func SelectNextEvidenceForTraining(ctx context.Context, request SelectNextEviden
 
 	selection, err := rotation.SelectEvidenceForTraining(rotation.RotationRequest{
 		Bundle: request.Bundle, ConceptState: conceptState, ReviewStates: reviewStates,
-		ProgressionMode: request.ProgressionMode, Now: request.Now, History: history,
+		ProgressionMode: request.ProgressionMode, Now: request.Now, History: history, Performance: performance,
 		StabilityWindowSize: request.StabilityWindowSize,
 	})
 	if err != nil {

@@ -102,6 +102,16 @@ func TestRejectsInvalidGradeAndNonMonotonicTime(t *testing.T) {
 	}
 }
 
+func TestReviewRejectsTimestampBeforeStateUpdatedAt(t *testing.T) {
+	initial, err := CreateInitialReviewState("c", "e", t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReviewEvidence(initial, GradeGood, "2025-12-31T12:00:00Z", nil); err == nil {
+		t.Fatal("expected review before current.updated_at to be rejected")
+	}
+}
+
 func TestRebuildEvidenceReviewStateFromHistoryReplaysGradesInSequence(t *testing.T) {
 	at1 := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
 	firstPayload, _ := json.Marshal(map[string]any{"grade": GradeGood})
@@ -121,6 +131,15 @@ func TestRebuildEvidenceReviewStateFromHistoryReplaysGradesInSequence(t *testing
 	want, _ := ReviewEvidence(first, GradeAgain, at1.Add(24*time.Hour).Format(time.RFC3339Nano), nil)
 	if state.Stability != want.Stability || state.Difficulty != want.Difficulty || state.DueAt == nil || *state.DueAt != *want.DueAt {
 		t.Fatalf("replayed FSRS state differs from sequential ReviewEvidence: got=%+v want=%+v", state, want)
+	}
+}
+
+func TestRebuildEvidenceReviewStateRejectsFutureHistoryEvent(t *testing.T) {
+	future := "2026-01-02T12:00:00Z"
+	payload, _ := json.Marshal(map[string]any{"grade": GradeGood})
+	record := HistoryRecord{Sequence: 1, EventID: "review-future", EventType: HistorySRSReviewRecorded, OccurredAt: future, ConceptID: "c", EvidenceID: "e", Payload: payload}
+	if _, err := RebuildEvidenceReviewStateFromHistory("c", "e", []HistoryRecord{record}, t0); err == nil {
+		t.Fatal("expected future SRS History event to be rejected")
 	}
 }
 

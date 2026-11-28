@@ -1,7 +1,7 @@
 {
   "course": {
     "id": "skirt-silhouette-mvp",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "title": "Юбки: первые силуэты",
     "description": "Первый работающий учебный сценарий SisFlow: прямой силуэт и А-силуэт.",
     "entry": "u-welcome",
@@ -74,6 +74,24 @@
         "title": "Итог",
         "screen": "scr-topic",
         "content": "c-summary",
+        "next": null
+      },
+      {
+        "id": "u-a-line-level2",
+        "type": "exercise",
+        "title": "А-силуэт: вариации расширения",
+        "screen": "scr-choice",
+        "content": "c-a-line-level2",
+        "exercise": "ex-a-line-level2",
+        "next": null
+      },
+      {
+        "id": "u-straight-level2",
+        "type": "exercise",
+        "title": "Прямой силуэт: небольшие изменения ширины",
+        "screen": "scr-choice",
+        "content": "c-straight-level2",
+        "exercise": "ex-straight-level2",
         "next": null
       }
     ]
@@ -340,6 +358,62 @@
         "body": "Ты рассмотрела два базовых силуэта.\n\n- **А-силуэт:** расширяется к подолу.\n- **Прямой силуэт:** ширина меняется незначительно, боковые линии приблизительно параллельны.\n\nСледующий этап — научиться различать силуэты на фотографиях, где форма частично скрыта позой, складками или ракурсом.",
         "next": "Завершить"
       }
+    },
+    "c-a-line-level2": {
+      "id": "c-a-line-level2",
+      "version": "1.0",
+      "data": {
+        "title": "Распознай вариацию А-силуэта",
+        "type": "single_choice",
+        "prompt": "На изображении боковые линии юбки расходятся к подолу, но расширение выражено умеренно. Какой вывод точнее?",
+        "options": [
+          {
+            "id": "a",
+            "label": "Это может быть А-силуэт: ширина постепенно увеличивается к подолу"
+          },
+          {
+            "id": "b",
+            "label": "Это обязательно прямой силуэт, если расширение не очень сильное"
+          },
+          {
+            "id": "c",
+            "label": "Силуэт определяется только шириной подола, без сравнения с верхней частью"
+          }
+        ],
+        "correctAnswer": "a",
+        "next": {
+          "label": "Продолжить",
+          "requiresEvaluation": true
+        }
+      }
+    },
+    "c-straight-level2": {
+      "id": "c-straight-level2",
+      "version": "1.0",
+      "data": {
+        "title": "Распознай прямой силуэт с небольшими изменениями",
+        "type": "single_choice",
+        "prompt": "У юбки есть небольшое изменение ширины к подолу из-за посадки, но боковые линии в целом остаются почти параллельными. Какой вывод точнее?",
+        "options": [
+          {
+            "id": "a",
+            "label": "Это обязательно А-силуэт: любое расширение меняет тип силуэта"
+          },
+          {
+            "id": "b",
+            "label": "Это может быть прямой силуэт: важна общая форма, а не небольшое локальное изменение"
+          },
+          {
+            "id": "c",
+            "label": "По боковым линиям силуэт определить невозможно"
+          }
+        ],
+        "correctAnswer": "b",
+        "next": {
+          "label": "Продолжить",
+          "requiresEvaluation": true
+        }
+      }
     }
   },
   "exercises": {
@@ -371,6 +445,38 @@
         "evidence_id": "identify_straight_silhouette",
         "variant_id": "ex-straight",
         "target_level": 1,
+        "mechanic_id": "single_choice",
+        "evaluation_mode": "backend"
+      }
+    },
+    "ex-a-line-level2": {
+      "id": "ex-a-line-level2",
+      "version": "1.1",
+      "type": "single_choice",
+      "operation": "identify_features",
+      "topic_id": "1",
+      "correctAnswer": "a",
+      "learning": {
+        "concept_id": "skirt_silhouette_identification",
+        "evidence_id": "identify_a_line_silhouette",
+        "variant_id": "ex-a-line-level2",
+        "target_level": 2,
+        "mechanic_id": "single_choice",
+        "evaluation_mode": "backend"
+      }
+    },
+    "ex-straight-level2": {
+      "id": "ex-straight-level2",
+      "version": "1.1",
+      "type": "single_choice",
+      "operation": "identify_features",
+      "topic_id": "1",
+      "correctAnswer": "b",
+      "learning": {
+        "concept_id": "skirt_silhouette_identification",
+        "evidence_id": "identify_straight_silhouette",
+        "variant_id": "ex-straight-level2",
+        "target_level": 2,
         "mechanic_id": "single_choice",
         "evaluation_mode": "backend"
       }

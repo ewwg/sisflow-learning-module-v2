@@ -81,6 +81,30 @@ func request(repo *memoryRepository, bundle rotation.ContentBundle) SelectNextEv
 	return SelectNextEvidenceRequest{Repository: repo, SessionID: "activity-session", Bundle: bundle, ConceptID: "c1", ProgressionMode: mastery.ProgressionReinforce, Now: "2026-11-20T10:00:00.000Z", EventID: "selection-1"}
 }
 
+func TestAdaptiveSelectionUsesPersistedEvidencePerformanceHistory(t *testing.T) {
+	repo, bundle := repoWithState(t)
+	repo.history = []learningstore.HistoryRecord{
+		{HistoryEvent: learningstore.HistoryEvent{
+			EventID: "performance-e1", EventType: "evidence_performance_recorded",
+			OccurredAt: time.Date(2026, 11, 18, 9, 0, 0, 0, time.UTC), ConceptID: "c1", EvidenceID: "e1",
+			Payload: json.RawMessage(`{"attempt_id":"attempt-1","variant_id":"v1","performance":{"attemptsOnScreen":1,"consecutiveWrong":0,"hintsUsed":0,"skipsUsed":0}}`),
+		}, Sequence: 1},
+		{HistoryEvent: learningstore.HistoryEvent{
+			EventID: "performance-e2", EventType: "evidence_performance_recorded",
+			OccurredAt: time.Date(2026, 11, 18, 9, 0, 0, 0, time.UTC), ConceptID: "c1", EvidenceID: "e2",
+			Payload: json.RawMessage(`{"attempt_id":"attempt-2","variant_id":"v2","performance":{"attemptsOnScreen":3,"consecutiveWrong":2,"hintsUsed":1,"skipsUsed":0}}`),
+		}, Sequence: 2},
+	}
+
+	result, err := SelectNextEvidenceForTraining(context.Background(), request(repo, bundle))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Selection.Status != "selected" || result.Selection.Candidate == nil || result.Selection.Candidate.EvidenceID != "e2" {
+		t.Fatalf("Adaptive did not use persisted performance to prioritize the higher-friction Evidence: %#v", result.Selection)
+	}
+}
+
 func TestSelectNextEvidenceLoadsStateAndAppendsAuditHistory(t *testing.T) {
 	repo, bundle := repoWithState(t)
 	bundle.Variants = bundle.Variants[:1]
