@@ -315,3 +315,14 @@ func TestNotificationPolicyRejectsUnknownMode(t *testing.T) {
 		t.Fatal("expected invalid mode error")
 	}
 }
+
+func TestServiceRetryWorkerInheritsAllPolicy(t *testing.T) {
+	svc := NewService()
+	if err := svc.SetPolicy(PolicyConfig{Mode: "all"}); err != nil {
+		t.Fatal(err)
+	}
+	worker := svc.NewRetryWorker("worker-all")
+	if worker.Mode != "all" {
+		t.Fatalf("retry worker mode = %q, want all", worker.Mode)
+	}
+}

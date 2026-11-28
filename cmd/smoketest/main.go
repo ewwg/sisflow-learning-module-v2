@@ -8,6 +8,7 @@
 //	Telegram TG_TOKEN TG_CHAT_ID
 //	Push     FCM_CREDENTIALS (путь к service account JSON) FCM_TOKEN
 //	In-App   DATABASE_URL (нужна таблица из schema.sql)
+//	Windows  WINDOWS_TOAST=1 [WINDOWS_APP_ID=SisFlow] (только Windows, интерактивная сессия)
 //
 // Примеры:
 //
@@ -22,6 +23,9 @@
 //
 //	# in-app (нужна таблица из schema.sql)
 //	DATABASE_URL=postgres://postgres:test@localhost:5432/postgres?sslmode=disable go run ./cmd/smoketest
+//
+//	# Windows Toast (запускать из обычной пользовательской сессии Windows)
+//	$env:WINDOWS_TOAST="1"; go run ./cmd/smoketest
 package main
 
 import (
@@ -32,9 +36,8 @@ import (
 	"strconv"
 	"time"
 
-	
-	"github.com/sisflow/learning-module/notifications"
 	_ "github.com/jackc/pgx/v5/stdlib" // драйвер PostgreSQL
+	"github.com/sisflow/learning-module/notifications"
 )
 
 func envInt(key string, def int) int {
@@ -87,6 +90,13 @@ func main() {
 		channels = append(channels, notifications.ChannelPush)
 	}
 
+	// Windows Toast (requires the Windows sender registered by InitService support).
+	if os.Getenv("WINDOWS_TOAST") == "1" {
+		appID := os.Getenv("WINDOWS_APP_ID")
+		svc.Register(notifications.NewWindowsSender(appID))
+		channels = append(channels, notifications.ChannelWindows)
+	}
+
 	// In-App
 	if dsn := os.Getenv("DATABASE_URL"); dsn != "" {
 		db, err := sql.Open("pgx", dsn)
@@ -100,7 +110,7 @@ func main() {
 	}
 
 	if len(channels) == 0 {
-		fmt.Println("не задан ни один канал; см. шапку файла: SMTP_HOST / TG_TOKEN / FCM_CREDENTIALS / DATABASE_URL")
+		fmt.Println("не задан ни один канал; см. шапку файла: SMTP_HOST / TG_TOKEN / FCM_CREDENTIALS / DATABASE_URL / WINDOWS_TOAST")
 		os.Exit(1)
 	}
 

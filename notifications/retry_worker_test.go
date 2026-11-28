@@ -91,7 +91,7 @@ func TestRetryWorkerClaimsAndSendsPersistedDeliveryPayload(t *testing.T) {
 	defer db.Close()
 	now := time.Now().UTC()
 
-	mock.ExpectQuery(`WITH exhausted\s+AS`).WithArgs(20, int64(120), "worker-a").WillReturnRows(
+	mock.ExpectQuery(`WITH exhausted\s+AS`).WithArgs(20, int64(120), "worker-a", "fallback").WillReturnRows(
 		sqlmock.NewRows([]string{"id", "notification_id", "channel", "status", "attempt_count", "last_error", "sent_at", "created_at", "updated_at", "max_attempts", "claimed_by", "user_key", "notification_type", "title", "body", "source_event_id", "delivery_metadata"}).
 			AddRow(int64(11), int64(91), "email", "processing", 2, nil, nil, now, now, 8, "worker-a", "local-user", "course", "Course ready", "Open the course", "event-91", []byte(`{"email":"person@example.com"}`)),
 	)
@@ -109,6 +109,37 @@ func TestRetryWorkerClaimsAndSendsPersistedDeliveryPayload(t *testing.T) {
 	}
 	if sender.message.UserKey != "local-user" || sender.message.Metadata["email"] != "person@example.com" || sender.message.SourceEventID != "event-91" {
 		t.Fatalf("retry payload was not restored: %+v", sender.message)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRetryWorkerAllModeRetriesFailedChannelAfterSiblingSucceeded(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	now := time.Now().UTC()
+
+	// In all mode the SQL must not exclude this notification merely because
+	// its In-App delivery already succeeded.
+	mock.ExpectQuery(`WITH exhausted\s+AS`).WithArgs(20, int64(120), "worker-all", "all").WillReturnRows(
+		sqlmock.NewRows([]string{"id", "notification_id", "channel", "status", "attempt_count", "last_error", "sent_at", "created_at", "updated_at", "max_attempts", "claimed_by", "user_key", "notification_type", "title", "body", "source_event_id", "delivery_metadata"}).
+			AddRow(int64(12), int64(92), "email", "processing", 2, "temporary SMTP outage", nil, now, now, 8, "worker-all", "local-user", "course", "Course ready", "Open the course", "event-92", []byte(`{"email":"person@example.com"}`)),
+	)
+	mock.ExpectExec(`UPDATE public\.notification_deliveries`).WithArgs(int64(12), "sent", nil, sqlmock.AnyArg(), nil, "worker-all").WillReturnResult(sqlmock.NewResult(0, 1))
+
+	sender := &retryFakeSender{channel: ChannelEmail}
+	worker := NewRetryWorker(NewStore(db), map[Channel]Sender{ChannelEmail: sender}, "worker-all")
+	worker.Mode = "all"
+	processed, err := worker.RunOnce(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if processed != 1 || sender.calls != 1 {
+		t.Fatalf("processed=%d calls=%d, want 1/1", processed, sender.calls)
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatal(err)

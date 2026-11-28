@@ -3,14 +3,19 @@ package notifications
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	firebase "firebase.google.com/go/v4"
 	"firebase.google.com/go/v4/messaging"
 	"google.golang.org/api/option"
 )
 
+type messagingSender interface {
+	Send(context.Context, *messaging.Message) (string, error)
+}
+
 type PushSender struct {
-	client *messaging.Client
+	client messagingSender
 }
 
 func NewPushSender(ctx context.Context, credentialsPath string) (*PushSender, error) {
@@ -25,7 +30,14 @@ func NewPushSender(ctx context.Context, credentialsPath string) (*PushSender, er
 		return nil, fmt.Errorf("firebase messaging init failed: %w", err)
 	}
 
-	return &PushSender{client: client}, nil
+	return newPushSender(client), nil
+}
+
+// newPushSender keeps the Firebase transport behind a small interface so the
+// provider contract can be tested without service-account credentials or a
+// network connection.
+func newPushSender(client messagingSender) *PushSender {
+	return &PushSender{client: client}
 }
 
 func (p *PushSender) Channel() Channel {
@@ -33,12 +45,16 @@ func (p *PushSender) Channel() Channel {
 }
 
 func (p *PushSender) Send(ctx context.Context, msg Message) error {
-	// Получаем push-токен пользователя
+	if p == nil || p.client == nil {
+		return fmt.Errorf("push sender is not initialized")
+	}
+	// Получаем push-токен пользователя.
 	token, ok := msg.Metadata["push_token"].(string)
-	if !ok || token == "" {
+	if !ok || strings.TrimSpace(token) == "" {
 		return fmt.Errorf("push_token not found in metadata")
 	}
 
+	token = strings.TrimSpace(token)
 	message := &messaging.Message{
 		Token: token,
 		Notification: &messaging.Notification{

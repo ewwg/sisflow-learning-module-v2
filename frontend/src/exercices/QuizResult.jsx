@@ -1,5 +1,5 @@
 import React, { useEffect, useRef } from "react";
-import { trackEvent } from "../lib/telemetry"; // <-- Импортируем трекер
+import { trackActivityEvent } from "../lib/telemetry";
 
 export default function QuizResult({ 
   exerciseId, // <-- Добавили ID для трекера
@@ -21,24 +21,32 @@ export default function QuizResult({
   useEffect(() => {
     if (!showFeedback) return;
 
-    const attempt = payload?.attempts ?? 1;
+    const attempt = payload?.attempt_number ?? payload?.attempts ?? 1;
     const eventKey = `${exerciseId}:${attempt}:${isCorrect}`;
     if (feedbackEventKeyRef.current === eventKey) return;
 
     feedbackEventKeyRef.current = eventKey;
-    trackEvent("feedback_shown", exerciseId, {
+    trackActivityEvent("exercise_feedback_shown", {
+      task_id: exerciseId,
+      exercise_id: exerciseId,
       correct: isCorrect,
-      attempt,
+      attempt_number: attempt,
+      client_attempt_id: payload?.client_attempt_id ?? null,
+      task_instance_id: payload?.task_instance_id ?? null,
     });
-  }, [showFeedback, exerciseId, isCorrect, payload?.attempts]);
+  }, [showFeedback, exerciseId, isCorrect, payload?.attempt_number, payload?.attempts]);
 
   const handleRetryClick = () => {
-    trackEvent("answer_revised", exerciseId);
     if (onRetry) onRetry();
   };
 
   const handleSkipClick = () => {
-    trackEvent("exercise_skipped", exerciseId);
+    trackActivityEvent("exercise_skipped", {
+      task_id: exerciseId,
+      exercise_id: exerciseId,
+      client_attempt_id: payload?.client_attempt_id ?? null,
+      task_instance_id: payload?.task_instance_id ?? null,
+    });
     if (onComplete) onComplete(payload || { passed: false });
   };
 

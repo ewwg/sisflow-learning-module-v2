@@ -410,7 +410,7 @@ export const EXERCISES = [
     titleRu: "Color Lock — цветовой импринтинг",
     tag: "SisFlow",
     level: 2,
-    description: "5 уровней, 40 раундов. Прогрессия, розовая валюта, useMetrics + QuizResult.",
+    description: "5 уровней, 40 раундов. Прогрессия, розовая валюта, единая телеметрия попыток + QuizResult.",
     component: ColorLockModule,
     standalone: true,
     sample: {

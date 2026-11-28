@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from "react";
 import { SlotPhoto } from "./photoSlotContext.jsx";
 import QuizResult from "../QuizResult";
-import { useMetrics } from "../useMetrics";
+import { useStandaloneExerciseTelemetry } from "../useStandaloneExerciseTelemetry";
 import CaptionPresentation, { selectPresentation } from "./CaptionPresentationV2.jsx";
 
 /**
@@ -13,7 +13,7 @@ import CaptionPresentation, { selectPresentation } from "./CaptionPresentationV2
  * - "absorb_only": Только впитывание (фото + текст), без теста
  * - "inline": Всё на одном экране (слева фото+текст, справа quiz)
  */
-export default function CinematicCaptionQuiz({ exercise, onComplete, profile }) {
+export default function CinematicCaptionQuiz({ exercise, onComplete, profile, telemetryExerciseType, telemetryExercise }) {
     const {
         id = 'sisflow-caption',
         type = 'identification',
@@ -34,7 +34,7 @@ export default function CinematicCaptionQuiz({ exercise, onComplete, profile }) 
     const [selected, setSelected] = useState(null);
     const [submitted, setSubmitted] = useState(false);
 
-    const { trackChange, trackSubmit, trackRetry, trackEvaluation, trackComplete, getPayload } = useMetrics(exercise);
+    const { trackStart, trackChange, trackSubmit, trackRetry, trackEvaluation, trackComplete, getPayload } = useStandaloneExerciseTelemetry(telemetryExercise || exercise, telemetryExerciseType);
     const isDiagnostic = behavior?.mode === "diagnostic";
 
     const presentationName = selectPresentation(
@@ -47,6 +47,10 @@ export default function CinematicCaptionQuiz({ exercise, onComplete, profile }) 
         setSelected(null);
         setSubmitted(false);
     }, [id, mode]);
+
+    useEffect(() => {
+        if (phase === 'inline' || phase === 'quiz') trackStart();
+    }, [phase, trackStart]);
 
     const handleSelect = (idx) => {
         setSelected(idx);

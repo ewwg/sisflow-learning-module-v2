@@ -1,7 +1,7 @@
 import React, { useState } from "react";
 import { SlotPhoto } from "./photoSlotContext.jsx";
 
-export default function ColorPaletteQuiz({ exercise, onComplete }) {
+export default function ColorPaletteQuiz({ exercise, onComplete, onSelectionChange }) {
   const { id, prompt, photo, options = [], answer = [], explanation, wrong_explanation } = exercise || {};
   // behavior.show_labels: если false — подписи цветов НЕ рендерятся (чтобы не
   // служить подсказкой). Для скринридеров кнопка получает нейтральный
@@ -27,9 +27,11 @@ export default function ColorPaletteQuiz({ exercise, onComplete }) {
 
   const toggle = (optId) => {
     if (submitted) return;
-    setSelected(prev => 
-      prev.includes(optId) ? prev.filter(i => i !== optId) : [...prev, optId]
-    );
+    const nextSelected = selected.includes(optId)
+      ? selected.filter((item) => item !== optId)
+      : [...selected, optId];
+    setSelected(nextSelected);
+    onSelectionChange?.(nextSelected);
   };
 
   const handleSubmit = () => setSubmitted(true);

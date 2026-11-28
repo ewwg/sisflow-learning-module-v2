@@ -379,6 +379,13 @@ function PracticePlayer({ exerciseType, topic, photos, onBack }) {
           >
             <Component
               exercise={exercise}
+              telemetryExerciseType={currentWrapper.format || exerciseType}
+              telemetryExercise={{
+                ...exercise,
+                id: exercise?.id ?? currentWrapper.id,
+                course_id: exercise?.course_id ?? currentWrapper.course_id ?? topic.course_id ?? topic.courseId,
+                unit_id: exercise?.unit_id ?? currentWrapper.unit_id ?? topic.unit_id ?? topic.unitId,
+              }}
               onComplete={handleNext}
               profile={profile}
               key={currentWrapper.id} // Ключ нужен, чтобы React сбрасывал состояние при переходе

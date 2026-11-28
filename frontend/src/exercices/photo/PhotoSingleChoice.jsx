@@ -1,10 +1,10 @@
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { SlotPhoto } from "./photoSlotContext.jsx";
 import QuizResult from "../QuizResult";
-import { useMetrics } from "../useMetrics";
+import { useStandaloneExerciseTelemetry } from "../useStandaloneExerciseTelemetry";
 
-export default function PhotoSingleChoice({ exercise, onComplete }) {
+export default function PhotoSingleChoice({ exercise, onComplete, telemetryExerciseType, telemetryExercise }) {
   const {
     id,
     prompt,
@@ -21,13 +21,18 @@ export default function PhotoSingleChoice({ exercise, onComplete }) {
 
   // Трекеры телеметрии
   const {
+    trackStart,
     trackChange,
     trackSubmit,
     trackRetry,
     trackEvaluation,
     trackComplete,
     getPayload
-  } = useMetrics(exercise);
+  } = useStandaloneExerciseTelemetry(telemetryExercise || exercise, telemetryExerciseType);
+
+  useEffect(() => {
+    trackStart();
+  }, [trackStart]);
 
   const isDiagnostic = behavior?.mode === "diagnostic";
 

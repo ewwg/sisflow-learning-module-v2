@@ -289,6 +289,15 @@ type ClaimedDelivery struct {
 // ClaimDueDeliveries atomically leases due deliveries. SKIP LOCKED allows multiple
 // workers to poll the same table without claiming the same row concurrently.
 func (s *Store) ClaimDueDeliveries(ctx context.Context, workerID string, limit int, lease time.Duration) ([]ClaimedDelivery, error) {
+	return s.ClaimDueDeliveriesForMode(ctx, workerID, limit, lease, "fallback")
+}
+
+// ClaimDueDeliveriesForMode claims due delivery rows according to the policy
+// that was active when the worker was created. In all mode, a successful
+// sibling channel must not block retries for failed channels of the same
+// notification. In fallback mode, any successful channel completes the
+// notification and suppresses its remaining channels.
+func (s *Store) ClaimDueDeliveriesForMode(ctx context.Context, workerID string, limit int, lease time.Duration, mode string) ([]ClaimedDelivery, error) {
 	if s == nil || s.db == nil {
 		return nil, errors.New("notification store: database is nil")
 	}
@@ -304,6 +313,13 @@ func (s *Store) ClaimDueDeliveries(ctx context.Context, workerID string, limit i
 	if lease <= 0 {
 		lease = 2 * time.Minute
 	}
+	mode = strings.ToLower(strings.TrimSpace(mode))
+	if mode == "" {
+		mode = "fallback"
+	}
+	if mode != "fallback" && mode != "all" {
+		return nil, fmt.Errorf("unsupported notification retry mode %q", mode)
+	}
 	const q = `WITH exhausted AS (
 		UPDATE public.notification_deliveries d
 		SET status='dead', lease_until=NULL, claimed_by=NULL,
@@ -317,8 +333,8 @@ func (s *Store) ClaimDueDeliveries(ctx context.Context, workerID string, limit i
 		                AND ((due.status IN ('pending','failed') AND COALESCE(due.next_attempt_at,due.created_at)<=now())
 		                  OR (due.status='processing' AND due.lease_until<now()))
 		                AND due.attempt_count<due.max_attempts)
-		  AND NOT EXISTS (SELECT 1 FROM public.notification_deliveries sent
-		                  WHERE sent.notification_id=n.id AND sent.status='sent')
+		  AND ($4 = 'all' OR NOT EXISTS (SELECT 1 FROM public.notification_deliveries sent
+		                  WHERE sent.notification_id=n.id AND sent.status='sent'))
 		  AND NOT EXISTS (SELECT 1 FROM public.notification_deliveries active
 		                  WHERE active.notification_id=n.id AND active.status='processing' AND active.lease_until>=now())
 		ORDER BY n.id FOR UPDATE SKIP LOCKED LIMIT $1
@@ -343,7 +359,7 @@ func (s *Store) ClaimDueDeliveries(ctx context.Context, workerID string, limit i
 	       COALESCE(n.recipient_key,n.user_id::text), n.notification_type, n.title, n.body,
 	       n.source_event_id, COALESCE(n.delivery_metadata,'{}'::jsonb)
 	FROM claimed c JOIN public.notifications n ON n.id=c.notification_id ORDER BY c.id`
-	rows, err := s.db.QueryContext(ctx, q, limit, int64(lease.Seconds()), workerID)
+	rows, err := s.db.QueryContext(ctx, q, limit, int64(lease.Seconds()), workerID, mode)
 	if err != nil {
 		return nil, fmt.Errorf("claim notification deliveries: %w", err)
 	}

@@ -15,6 +15,7 @@ type RetryWorker struct {
 	Store        *Store
 	Senders      map[Channel]Sender
 	WorkerID     string
+	Mode         string
 	BatchSize    int
 	Lease        time.Duration
 	PollInterval time.Duration
@@ -23,7 +24,7 @@ type RetryWorker struct {
 }
 
 func NewRetryWorker(store *Store, senders map[Channel]Sender, workerID string) *RetryWorker {
-	return &RetryWorker{Store: store, Senders: senders, WorkerID: workerID, BatchSize: 20,
+	return &RetryWorker{Store: store, Senders: senders, WorkerID: workerID, Mode: "fallback", BatchSize: 20,
 		Lease: 2 * time.Minute, PollInterval: 5 * time.Second, BaseBackoff: 30 * time.Second, MaxBackoff: 30 * time.Minute}
 }
 
@@ -33,7 +34,14 @@ func (w *RetryWorker) RunOnce(ctx context.Context) (int, error) {
 	if err := w.Validate(); err != nil {
 		return 0, err
 	}
-	claimed, err := w.Store.ClaimDueDeliveries(ctx, w.WorkerID, w.BatchSize, w.Lease)
+	mode := strings.ToLower(strings.TrimSpace(w.Mode))
+	if mode == "" {
+		mode = "fallback"
+	}
+	if mode != "fallback" && mode != "all" {
+		return 0, fmt.Errorf("unsupported notification retry mode %q", mode)
+	}
+	claimed, err := w.Store.ClaimDueDeliveriesForMode(ctx, w.WorkerID, w.BatchSize, w.Lease, mode)
 	if err != nil {
 		return 0, err
 	}
@@ -67,7 +75,7 @@ func (w *RetryWorker) RunOnce(ctx context.Context) (int, error) {
 		if err := w.Store.FinishRetryAttempt(ctx, item.Delivery, w.retryAt(item.Delivery.AttemptCount)); err != nil {
 			return processed, err
 		}
-		if item.Delivery.Status == "sent" {
+		if item.Delivery.Status == "sent" && mode == "fallback" {
 			if err := w.Store.SuppressOtherDeliveries(ctx, item.Delivery.NotificationID, item.Delivery.Channel); err != nil {
 				return processed, err
 			}

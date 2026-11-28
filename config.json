@@ -13,6 +13,30 @@
   "content_dir":     "./learning/content",
   "exercises_dir":   "./learning/exercises",
   "static_dir":      "./learning/static",
+  "notifications": {
+  "email": {
+  "smtp_host": "127.0.0.1",
+  "smtp_port": 2525,
+  "smtp_user": "",
+  "smtp_password": "",
+  "from": "sisflow@localhost"
+  },
+    "windows": {
+    "enabled": true,
+    "app_id": "SisFlow"
+  },
+
+  "telegram": {
+    "token": ""
+  },
+  "push": {
+    "credentials_path": ""
+  },
+  "policy": {
+    "mode": "fallback",
+    "channels": ["windows","email", "telegram", "inapp"]
+  }
+},
 "admin_docs": {
   "groups": [
     { "id": "specs",     "title": "Спецификации курсов", "order": 1 },

@@ -10,6 +10,7 @@ const (
 	ChannelPush     Channel = "push"
 	ChannelTelegram Channel = "telegram"
 	ChannelInApp    Channel = "inapp"
+	ChannelWindows  Channel = "windows"
 )
 
 // Сообщение для отправки

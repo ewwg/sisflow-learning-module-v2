@@ -6,6 +6,10 @@ import (
 )
 
 type Config struct {
+	Windows struct {
+		Enabled bool   `json:"enabled"`
+		AppID   string `json:"app_id"`
+	} `json:"windows"`
 	Email    EmailConfig `json:"email"`
 	Telegram struct {
 		Token string `json:"token"`
@@ -44,6 +48,11 @@ func InitService(ctx context.Context, cfg Config, db *sql.DB) (*MultiChannelServ
 			return nil, err
 		}
 		svc.Register(pushSender)
+	}
+
+	// Windows Toast is available only in an interactive Windows user session.
+	if cfg.Windows.Enabled {
+		svc.Register(NewWindowsSender(cfg.Windows.AppID))
 	}
 
 	// In-App requires PostgreSQL storage.

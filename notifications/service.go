@@ -165,5 +165,7 @@ func (s *MultiChannelService) NewRetryWorker(workerID string) *RetryWorker {
 	if s == nil {
 		return NewRetryWorker(nil, nil, workerID)
 	}
-	return NewRetryWorker(s.store, s.senders, workerID)
+	worker := NewRetryWorker(s.store, s.senders, workerID)
+	worker.Mode = s.policy.Mode
+	return worker
 }

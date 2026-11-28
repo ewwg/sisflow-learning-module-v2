@@ -3,7 +3,7 @@
  * SISFLOW Learning Module V2 — группа E1 (Conditioning: цветовой импринтинг).
  *
  * Это ОБОЁРТКА над движком ColorPaletteQuiz. Управляет прогрессией по 5 уровням
- * (40 раундов), хранит прогресс в localStorage, трекает события через useMetrics,
+ * (40 раундов), хранит прогресс в localStorage, трекает события через useStandaloneExerciseTelemetry,
  * показывает финал уровня через QuizResult.
  *
  * Контракт движка ColorPaletteQuiz:
@@ -15,7 +15,7 @@
  *   движок САМ показывает фидбек (lf-banner) и кнопку «Дальше →», по клику зовёт
  *   onComplete({ passed: isCorrect }).
  *
- * useMetrics(exercise) — хук из exercices/useMetrics.js:
+ * useStandaloneExerciseTelemetry(exercise) — хук из exercices/useStandaloneExerciseTelemetry.js:
  *   по exercise.id шлёт exercise_opened/rendered, возвращает
  *   { trackSubmit, trackEvaluation, trackComplete, getPayload, attempts, trackChange, trackRetry }
  *
@@ -32,7 +32,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import ColorPaletteQuiz from "../photo/ColorPaletteQuiz";
 import QuizResult from "../QuizResult";
-import { useMetrics } from "../useMetrics";
+import { useStandaloneExerciseTelemetry } from "../useStandaloneExerciseTelemetry";
 import { trackActivityEvent } from "../../lib/telemetry";
 
 import COLOR_LOCK_LEVELS, { COLOR_LOCK_TOTAL_ROUNDS } from "./colorLockContent";
@@ -70,6 +70,8 @@ export default function ColorLockModule({ exercise = {}, onComplete }) {
   const [roundIndex, setRoundIndex] = useState(0);
   const [roundResults, setRoundResults] = useState([]);   // [bool] для текущего уровня
   const [lastRoundPassed, setLastRoundPassed] = useState(null);
+  const [roundEpoch, setRoundEpoch] = useState(0);
+  const moduleOpenedRef = useRef(false);
 
   const currentLevel = levels[levelIndex] || null;
   const currentRound = currentLevel?.rounds?.[roundIndex] || null;
@@ -89,17 +91,28 @@ export default function ColorLockModule({ exercise = {}, onComplete }) {
     };
   }, [currentRound, effectiveShowLabels]);
 
-  // useMetrics на текущий раунд — хук вызывается безусловно, сверху
+  // useStandaloneExerciseTelemetry на текущий раунд — хук вызывается безусловно, сверху
   const metricsExercise = useMemo(
     () => currentRound
-      ? { id: currentRound.id, behavior: { track_time: true, track_attempts: true } }
+      ? {
+          id: currentRound.id,
+          task_instance_id: `${exercise.id || "color-lock-module"}:${levelIndex}:${roundIndex}:${roundEpoch}`,
+          type: "color_lock_round",
+          behavior: { track_time: true, track_attempts: true },
+        }
       : { id: "color-lock-module", behavior: {} },
-    [currentRound],
+    [currentRound, exercise.id, levelIndex, roundIndex, roundEpoch],
   );
-  const metrics = useMetrics(metricsExercise);
+  const metrics = useStandaloneExerciseTelemetry(metricsExercise);
+
+  useEffect(() => {
+    if (phase === "round" && currentRound) metrics.trackStart();
+  }, [phase, currentRound?.id, metrics.trackStart]);
 
   // ── Старт сессии модуля ───────────────────────────────────────────────────
   useEffect(() => {
+    if (moduleOpenedRef.current) return;
+    moduleOpenedRef.current = true;
     trackActivityEvent("color_lock_module_opened", {
       exercise_id: exercise.id || "color-lock-module",
       total_levels: levels.length,
@@ -115,7 +128,7 @@ export default function ColorLockModule({ exercise = {}, onComplete }) {
     const passed = !!payload?.passed;
     setLastRoundPassed(passed);
 
-    // Трекаем через useMetrics: submit + evaluation
+    // Трекаем через useStandaloneExerciseTelemetry: submit + evaluation
     const attempt = metrics.trackSubmit({ round_id: currentRound.id, passed });
     metrics.trackEvaluation(passed, { round_id: currentRound.id, attempt });
     trackActivityEvent("color_lock_round_answered", {
@@ -169,6 +182,9 @@ export default function ColorLockModule({ exercise = {}, onComplete }) {
   const levelPerfect = roundResults.length > 0 && roundResults.every(Boolean);
 
   const handleLevelRetry = () => {
+    // roundEpoch creates a fresh task instance; its lifecycle emits the new start.
+    metrics.trackRetry({ startAttempt: false });
+    setRoundEpoch((value) => value + 1);
     setRoundResults([]);
     setRoundIndex(0);
     setLastRoundPassed(null);
@@ -247,6 +263,7 @@ export default function ColorLockModule({ exercise = {}, onComplete }) {
   };
 
   const restartModule = () => {
+    setRoundEpoch((value) => value + 1);
     setLevelIndex(0);
     setRoundIndex(0);
     setRoundResults([]);
@@ -499,6 +516,7 @@ export default function ColorLockModule({ exercise = {}, onComplete }) {
           <ColorPaletteQuiz
             key={currentRound.id}
             exercise={currentRoundWithBehavior}
+            onSelectionChange={(selection) => metrics.trackChange(selection)}
             onComplete={handleRoundComplete}
           />
         </div>
