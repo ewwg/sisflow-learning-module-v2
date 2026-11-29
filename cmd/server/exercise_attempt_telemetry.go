@@ -95,6 +95,7 @@ func buildExerciseAttemptCorrelations(
 			server["element_id"] = value
 		}
 		if event.Type == "answer_submitted" || event.Type == "attempt_completed" {
+			server["evaluated_at"] = event.At
 			for _, field := range []string{"correct", "result", "partialCredit", "submittedAt"} {
 				if value, ok := event.Payload[field]; ok && value != nil {
 					server[field] = value

@@ -124,3 +124,54 @@ func TestTelegramSendAPIError(t *testing.T) {
 	}
 	t.Logf("api error: %v", err)
 }
+
+func TestTelegramSendUsesConfiguredDefaultChatID(t *testing.T) {
+	ts, lastBody := fakeTelegramAPI(t, true, "")
+	ts.defaultChatID = 42
+	if err := ts.Send(context.Background(), Message{Title: "Assigned", Body: "Course"}); err != nil {
+		t.Fatalf("send failed: %v", err)
+	}
+	sent, err := url.ParseQuery(string(*lastBody))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sent.Get("chat_id") != "42" {
+		t.Fatalf("chat_id = %q, want 42", sent.Get("chat_id"))
+	}
+}
+
+func TestTelegramSendRequiresChatID(t *testing.T) {
+	ts, _ := fakeTelegramAPI(t, true, "")
+	err := ts.Send(context.Background(), Message{Title: "Assigned"})
+	if err == nil || !strings.Contains(err.Error(), "chat_id is not configured") {
+		t.Fatalf("expected missing chat id error, got %v", err)
+	}
+}
+
+func TestTelegramHTTPClientRequiresCompleteSOCKS5Config(t *testing.T) {
+	_, err := newTelegramHTTPClient(TelegramProxyConfig{Type: "socks5", Host: "127.0.0.1"})
+	if err == nil || !strings.Contains(err.Error(), "host and port are required") {
+		t.Fatalf("expected incomplete proxy config error, got %v", err)
+	}
+}
+
+func TestTelegramHTTPClientRejectsUnsupportedProxyType(t *testing.T) {
+	_, err := newTelegramHTTPClient(TelegramProxyConfig{Type: "http", Host: "127.0.0.1", Port: 8080})
+	if err == nil || !strings.Contains(err.Error(), "only socks5 is supported") {
+		t.Fatalf("expected unsupported proxy type error, got %v", err)
+	}
+}
+
+func TestTelegramHTTPClientBuildsSOCKS5Transport(t *testing.T) {
+	client, err := newTelegramHTTPClient(TelegramProxyConfig{Type: "socks5", Host: "127.0.0.1", Port: 19999})
+	if err != nil {
+		t.Fatalf("create SOCKS5 client: %v", err)
+	}
+	if client.Timeout == 0 {
+		t.Fatal("expected bounded Telegram HTTP timeout")
+	}
+	transport, ok := client.Transport.(*http.Transport)
+	if !ok || transport.DialContext == nil {
+		t.Fatal("expected HTTP transport with SOCKS5 dialer")
+	}
+}

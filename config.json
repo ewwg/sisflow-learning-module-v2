@@ -17,26 +17,43 @@
       "enabled": true,
       "app_id": "SisFlow"
     },
+    "telegram": {
+      "token": "9204131533:AAGhPlIKxRAvzzscYteB_5UGX95coluBV1A",
+      "chat_id": 7441297445,
+      "proxy": {
+        "type": "socks5",
+        "host": "127.0.0.1",
+        "port": 19999
+        
+      }
+    },
     "policy": {
       "mode": "all",
       "channels": [
         "windows",
-        "inapp"
+        "inapp",
+        "telegram"
       ],
       "rules": [
         {
-          "id": "stage7-12-e2e-attempt",
+          "id": "learning-assignment-created",
           "enabled": true,
           "event_types": [
-            "attempt_completed"
+            "learning_assignment_created"
           ],
           "type": "info",
-          "channels": [
-            "windows",
-            "inapp"
+          "title": "Новое назначение",
+          "body": "Вам назначено обучение: {{.title}}"
+        },
+        {
+          "id": "dialogue-requested",
+          "enabled": true,
+          "event_types": [
+            "dialogue_requested"
           ],
-          "title": "SisFlow — E2E уведомление",
-          "body": "Попытка {{.exerciseId}} завершена. Результат: {{.result}}"
+          "type": "info",
+          "title": "Запрос на диалог",
+          "body": "{{.initiator_type}} запросил диалог. {{.reason}}"
         },
         {
           "id": "learning-reframe-support",
@@ -45,10 +62,6 @@
             "mentoring_generated"
           ],
           "type": "info",
-          "channels": [
-            "windows",
-            "inapp"
-          ],
           "conditions": [
             {
               "field": "kind",
@@ -66,10 +79,6 @@
             "course_completed"
           ],
           "type": "info",
-          "channels": [
-            "windows",
-            "inapp"
-          ],
           "title": "SisFlow — курс завершён",
           "body": "Поздравляю! Учебный курс {{.courseId}} завершён."
         }

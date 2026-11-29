@@ -73,8 +73,27 @@ export default function useExerciseTelemetry({ exerciseType, elementId, data = {
         emit("exercise_rendered", { task_opened_at: new Date(startedAt.current).toISOString() });
     }, [emit, taskInstanceId]);
 
-    // Generic confirmation for every server-evaluated exercise renderer. This
-    // event is emitted only after React has rendered the new effective behavior.
+    // Record whether the browser tab containing the exercise is foregrounded.
+    // This is deliberately not called viewport visibility: the hook has no
+    // guaranteed DOM root and must not claim that pixels were actually seen.
+    React.useEffect(() => {
+        if (!enabled || typeof document === "undefined") return undefined;
+        let lastVisible = null;
+        const reportVisibility = () => {
+            const visible = document.visibilityState === "visible";
+            if (lastVisible === visible) return;
+            lastVisible = visible;
+            emit("exercise_tab_visibility_changed", {
+                tab_visible: visible,
+                document_visibility: document.visibilityState,
+                observed_at: new Date().toISOString(),
+            });
+        };
+        reportVisibility();
+        document.addEventListener("visibilitychange", reportVisibility);
+        return () => document.removeEventListener("visibilitychange", reportVisibility);
+    }, [enabled, emit, taskInstanceId]);
+
     React.useEffect(() => {
         const version = behavior.behaviorVersion ?? null;
         const applicationKey = version ? `${taskInstanceId}:${version}` : null;

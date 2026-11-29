@@ -52,3 +52,14 @@
 .learning-report__component-telemetry li time { color: var(--lp-muted); font-size: 12px; }
 .learning-report__component-telemetry li span { color: var(--lp-muted); font-size: 12px; }
 .learning-report__component-telemetry pre { max-height: 420px; overflow: auto; padding: 12px; background: var(--lp-bg); border-radius: 8px; font-size: 11px; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+.learning-report__task-lifecycle { margin: 18px 0; padding-top: 14px; border-top: 1px solid var(--lp-border); }
+.learning-report__task-lifecycle h3 { margin: 0 0 6px; font-size: 17px; }
+.learning-report__task-lifecycle > p { color: var(--lp-muted); font-size: 13px; }
+.learning-report__task-stages { display: flex; flex-wrap: wrap; gap: 8px 16px; margin: 12px 0; font-size: 13px; }
+.learning-report__task-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 10px; }
+.learning-report__task-list article { min-width: 0; padding: 12px; border: 1px solid var(--lp-border); border-radius: 9px; background: var(--lp-bg); }
+.learning-report__task-list article > * { display: block; overflow-wrap: anywhere; }
+.learning-report__task-list article > strong { font-size: 13px; }
+.learning-report__task-list small { margin-top: 5px; color: var(--lp-muted); font-size: 11px; }
+.learning-report__task-status { margin-top: 6px; font-size: 12px; font-weight: 600; }

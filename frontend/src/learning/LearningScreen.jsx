@@ -8,6 +8,7 @@ import { useLearning } from "../appshell/LearningContext";
 import { apiFetch } from "../lib/api";
 import { startActivitySession, flushActivityTelemetry, setTelemetryContext, trackActivityEvent } from "../lib/telemetry";
 import "./styles/index.css";
+import "./styles/report.css";
 
 
 export default function LearningScreen() {
@@ -515,6 +516,21 @@ function LearningReportPanel({ courseId }) {
         }
     }
 
+    const taskStageLabels = {
+        requested: "Запрошено",
+        created_not_rendered: "Создано, но не показано",
+        rendered_tab_not_foreground: "Отрендерено при неактивной вкладке",
+        rendered_visibility_unobserved: "Видимость вкладки не измерена",
+        tab_foreground_no_interaction: "Вкладка активна, взаимодействия нет",
+        rendered: "Показано, попытка не начата",
+        started: "Попытка начата, ответ не отправлен",
+        submitted_waiting_evaluation: "Ответ отправлен, оценка не найдена",
+        evaluated: "Оценено сервером",
+        adaptive_task_failed: "Ошибка создания",
+        adaptive_task_not_created: "Не создано",
+        adaptive_task_variant_selection_required: "Ожидает выбора варианта",
+    };
+
     const eventLabels = {
         screen_opened: "Открыт учебный экран",
         unit_context: "Контекст учебного шага",
@@ -557,6 +573,33 @@ function LearningReportPanel({ courseId }) {
                             <strong>Замечания системы</strong>
                             {report.diagnostics.map((item, index) => <p key={`${item.code}-${index}`}>{item.message}</p>)}
                         </div>
+                    )}
+                    {Array.isArray(report.taskLifecycle) && report.taskLifecycle.length > 0 && (
+                        <section className="learning-report__task-lifecycle" aria-label="Жизненный цикл адаптивных заданий">
+                            <h3>Жизненный цикл заданий</h3>
+                            <p>Рендер и активность вкладки фиксируются клиентом раздельно; факт оценки подтверждается серверным журналом. Активная вкладка не доказывает, что пользователь фактически смотрел на задание.</p>
+                            <div className="learning-report__task-stages">
+                                {Object.entries(taskStageLabels).map(([stage, label]) => {
+                                    const count = report.taskLifecycle.filter((task) => task.stage === stage).length;
+                                    return count > 0 ? <span key={stage}>{label}: <strong>{count}</strong></span> : null;
+                                })}
+                            </div>
+                            <div className="learning-report__task-list">
+                                {report.taskLifecycle.map((task, index) => (
+                                    <article key={`${task.task_key || task.task_instance_id || "task"}-${index}`}>
+                                        <strong>{task.exercise_id || task.task_instance_id || task.task_key || `Задание ${index + 1}`}</strong>
+                                        <span className={`learning-report__task-status is-${String(task.stage || "unknown").replace(/[^a-z0-9_-]/gi, "-")}`}>
+                                            {taskStageLabels[task.stage] || task.stage || "Статус неизвестен"}
+                                        </span>
+                                        <small>{[task.course_id, task.unit_id, task.task_event_id].filter(Boolean).join(" · ")}</small>
+                                        {task.failure_reason && <small>Причина: {task.failure_reason}</small>}
+                                        {Array.isArray(task.client_attempt_ids) && task.client_attempt_ids.length > 0 && (
+                                            <small>Попытки: {task.client_attempt_ids.join(", ")}</small>
+                                        )}
+                                    </article>
+                                ))}
+                            </div>
+                        </section>
                     )}
                     <ol className="learning-report__timeline">
                         {(report.timeline ?? []).map((event) => (

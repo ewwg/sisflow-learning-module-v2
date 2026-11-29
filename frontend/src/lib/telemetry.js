@@ -7,6 +7,7 @@ import {
 } from "./session";
 
 const STORAGE_PREFIX = "sisflow_telemetry_event_";
+const DEADLETTER_PREFIX = "sisflow_telemetry_deadletter_";
 const BATCH_SIZE = 100;
 
 let queue = loadPersistedQueue();
@@ -360,6 +361,19 @@ export function trackActivityLifecycle() {
     document.removeEventListener("visibilitychange", onVisibilityChange);
 }
 
+function persistTelemetryDeadletter(event, result) {
+  const eventId = event?.payload?.event_id || event?.payload?.runtime_event_id || createEventId();
+  const key = `${DEADLETTER_PREFIX}${encodeURIComponent(event?.session_id || "unknown")}_${encodeURIComponent(eventId)}`;
+  try {
+    localStorage.setItem(
+      key,
+      JSON.stringify({ event, result, quarantined_at: new Date().toISOString() })
+    );
+  } catch (error) {
+    console.warn("Could not persist telemetry deadletter:", error);
+  }
+}
+
 async function sendBatch(dataToSend) {
   const activitySessionIds = [
     ...new Set(
@@ -369,9 +383,7 @@ async function sendBatch(dataToSend) {
     ),
   ];
 
-  await Promise.all(
-    activitySessionIds.map(ensureActivitySessionExists)
-  );
+  await Promise.all(activitySessionIds.map(ensureActivitySessionExists));
 
   const response = await fetch("/api/v1/telemetry/batch", {
     method: "POST",
@@ -381,25 +393,34 @@ async function sendBatch(dataToSend) {
   });
 
   if (!response.ok) {
-    throw new Error(
-      `HTTP ${response.status}: ${await response.text()}`
-    );
+    throw new Error(`HTTP ${response.status}: ${await response.text()}`);
   }
 
-  // The backend returns success only after the transaction commits.
-  // ON CONFLICT DO NOTHING makes retries safe for events with event_id.
-  const sentKeys = new Set(dataToSend.map(getEventStorageKey));
+  const result = await response.json();
+  if (!result?.ok || !Array.isArray(result.results)) {
+    throw new Error("Telemetry response is missing per-event results");
+  }
 
-  queue = queue.filter((event) => {
-    const key = getEventStorageKey(event);
+  const byIndex = new Map(result.results.map((item) => [item.index, item]));
+  const removableStatuses = new Set(["accepted", "duplicate", "invalid", "conflict"]);
 
-    if (sentKeys.has(key)) {
-      removePersistedEvent(event);
-      return false;
+  queue = queue.filter((event, index) => {
+    const item = byIndex.get(index);
+    if (!item || !removableStatuses.has(item.status)) return true;
+
+    if (item.status === "invalid" || item.status === "conflict") {
+      persistTelemetryDeadletter(event, item);
     }
-
-    return true;
+    removePersistedEvent(event);
+    return false;
   });
+
+  // A `failed` event remains in the queue. Stop this flush pass instead of
+  // immediately resending the same failed event in a tight loop; the normal
+  // periodic flush will retry it later.
+  if (result.failed > 0) {
+    throw new Error(`${result.failed} telemetry event(s) failed and remain queued for retry`);
+  }
 }
 
 async function runFlushLoop() {

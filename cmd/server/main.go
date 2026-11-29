@@ -276,6 +276,7 @@ func main() {
 
 	telemetryHandler := &httpapi.TelemetryHandler{DB: db}
 	mux.HandleFunc("/api/v1/telemetry/batch", telemetryHandler.Handle)
+	mux.HandleFunc("/api/v1/telemetry/integrity", telemetryHandler.Integrity)
 
 	notificationHandler := &notifications.HTTPHandler{Store: notifications.NewStore(db)}
 	mux.HandleFunc("/api/v1/notifications", notificationHandler.Handle)
@@ -748,6 +749,8 @@ func (a *learningApp) handleLearning(w http.ResponseWriter, r *http.Request) {
 				}
 				report.ExerciseMetrics = photoanalysis.ExerciseTelemetryMetrics(analysisEvents)
 				report.ExerciseAttemptCorrelations = buildExerciseAttemptCorrelations(report.Timeline, componentEvents)
+				report.TaskLifecycle = buildTaskLifecycleTelemetry(componentEvents, report.ExerciseAttemptCorrelations)
+				report.Summary.TaskLifecycle = len(report.TaskLifecycle)
 				report.BehaviorAdaptations = buildBehaviorAdaptations(report.Timeline, componentEvents)
 				report.PhotoChoiceAttempts = attempts
 				report.Summary.ComponentEvents = len(componentEvents)
@@ -783,6 +786,26 @@ func (a *learningApp) handleLearning(w http.ResponseWriter, r *http.Request) {
 				report.Diagnostics = append(report.Diagnostics, learningruntime.ReportDiagnostic{
 					Code: "exercise_attempt_correlation", Severity: joinSeverity,
 					Message: fmt.Sprintf("Exercise attempt correlation exercise-attempt-join-v1: %d matched, %d client-only, %d server-only, %d opened-without-submission records. Server result remains authoritative.", matchedAttempts, unmatchedClient, unmatchedServer, openClientAttempts),
+				})
+				diagnosisCounts := map[string]int{}
+				for _, task := range report.TaskLifecycle {
+					diagnosisCounts[stringValue(task["diagnosis"])]++
+				}
+				missingCreation := diagnosisCounts["requested_not_created"]
+				missingDelivery := diagnosisCounts["created_not_rendered"]
+				noInteraction := diagnosisCounts["rendered_no_interaction"]
+				tabForegroundNoInteraction := diagnosisCounts["tab_foreground_no_interaction"]
+				renderedTabNotForeground := diagnosisCounts["rendered_tab_not_foreground"]
+				visibilityUnobserved := diagnosisCounts["rendered_visibility_unobserved"]
+				noSubmission := diagnosisCounts["attempt_started_no_submission"]
+				missingEvaluation := diagnosisCounts["submitted_waiting_evaluation"]
+				lifecycleSeverity := "info"
+				if missingCreation > 0 || missingDelivery > 0 || renderedTabNotForeground > 0 || visibilityUnobserved > 0 || tabForegroundNoInteraction > 0 || noInteraction > 0 || noSubmission > 0 || missingEvaluation > 0 {
+					lifecycleSeverity = "warning"
+				}
+				report.Diagnostics = append(report.Diagnostics, learningruntime.ReportDiagnostic{
+					Code: "adaptive_task_lifecycle", Severity: lifecycleSeverity,
+					Message: fmt.Sprintf("Adaptive task lifecycle task-lifecycle-v2: %d tasks; requested but not created=%d; created but not rendered=%d; rendered while tab not foregrounded=%d; rendered with visibility unobserved=%d; foreground tab without interaction=%d; legacy rendered without interaction=%d; started without submission=%d; submitted but not evaluated=%d; evaluated=%d. Stage latency fields are included per task; rendering is client-observed and evaluation is runtime-authoritative.", len(report.TaskLifecycle), missingCreation, missingDelivery, renderedTabNotForeground, visibilityUnobserved, tabForegroundNoInteraction, noInteraction, noSubmission, missingEvaluation, diagnosisCounts["evaluated"]),
 				})
 				backendBehaviorUpdates, confirmedBehaviorApplications, unobservedBehaviorUpdates := 0, 0, 0
 				for _, adaptation := range report.BehaviorAdaptations {

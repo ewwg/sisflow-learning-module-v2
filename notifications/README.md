@@ -56,15 +56,42 @@ docker exec pg psql -U postgres -c "SELECT id, title, channel, status, created_a
 
 ## Уровень 3. Боевые сервисы
 
-### Telegram
+### Telegram — runtime configuration
 
-1. Создайте бота у [@BotFather](https://t.me/BotFather) — получите `TG_TOKEN`.
-2. Напишите боту любое сообщение, затем узнайте свой chat_id у [@userinfobot](https://t.me/userinfobot) — это `TG_CHAT_ID`.
-3. Запустите:
+1. Создайте бота у [@BotFather](https://t.me/BotFather) и получите token.
+2. Откройте личный чат с ботом и нажмите **Start** (Telegram запрещает боту первым писать пользователю).
+3. Узнайте numeric `chat_id` через `getUpdates` бота или @userinfobot.
+4. Укажите оба значения в общем `config.json` приложения:
 
-```bash
-TG_TOKEN=123456:ABC TG_CHAT_ID=42 go run ./cmd/smoketest
+```json
+{
+  "notifications": {
+    "telegram": {
+      "token": "123456:ABC",
+      "chat_id": 123456789,
+      "proxy": {
+        "type": "socks5",
+        "host": "127.0.0.1",
+        "port": 19999
+      }
+    }
+  }
+}
 ```
+
+`proxy` необязателен. Для сетей, где Telegram доступен только через SOCKS5,
+укажите локальный адрес прокси. Этот прокси используется только Telegram-клиентом;
+Windows, In-App и остальные HTTP-клиенты не перенастраиваются. При отсутствии
+`proxy` используется прямое соединение.
+
+`chat_id` — получатель по умолчанию для текущего single-user runtime. Значение
+`telegram_id` в `Message.Metadata` при наличии имеет приоритет; это сохраняет
+возможность перейти к нескольким получателям без изменения Sender API. Для
+групповых чатов Telegram может выдавать отрицательный `chat_id`.
+
+После настройки перезапустите сервер и отправьте событие, для которого в
+`notifications.policy.rules` указан канал `telegram`. Smoke test также принимает
+`TG_TOKEN` и `TG_CHAT_ID`.
 
 ### Push (FCM)
 
@@ -282,3 +309,68 @@ go test ./notifications -run TestPostgresIntegrationRuntimeEventPolicyDeliveryRe
 
 The integration test skips when `SISFLOW_TEST_DATABASE_URL` is not set. It
 creates a unique recipient key and removes its notification rows on completion.
+
+
+## Evgenia Core event contracts (Stage 7.14)
+
+The shared event names are defined in `notifications/events.go`:
+
+- `learning_assignment_created` — emitted by the service that commits a learning assignment. Payload: `assignment_id`, `title`, `course_id`, `initiator_id`, `initiator_type`.
+- `dialogue_requested` — a request from Host, Trainer, or Curator to open a dialogue. Payload: `request_id`, `initiator_id`, `initiator_type`, `reason`. This event announces a request; it does not create or start the dialogue.
+
+Both event constructors return the common `PolicyEvent` envelope (`id`, `type`, `user_key`, `payload`). The producer must supply a stable unique event ID and publish only after its business transaction commits. The initiator fields are descriptive metadata, not an authorization policy. The set of allowed initiator types is intentionally not restricted while the AI layer is being designed.
+
+Example policy rules (merge into `notifications.policy`; the global `channels`
+list must include every channel you expect to receive):
+
+```json
+{
+  "mode": "all",
+  "channels": ["windows", "inapp", "telegram"],
+  "rules": [
+    {
+      "id": "learning-assignment-created",
+      "enabled": true,
+      "event_types": ["learning_assignment_created"],
+      "type": "info",
+      "title": "Новое назначение",
+      "body": "Вам назначено обучение: {{.title}}"
+    },
+    {
+      "id": "dialogue-requested",
+      "enabled": true,
+      "event_types": ["dialogue_requested"],
+      "type": "info",
+      "title": "Запрос на диалог",
+      "body": "{{.initiator_type}} запросил диалог. {{.reason}}"
+    },
+    {
+      "id": "learning-reframe-support",
+      "enabled": true,
+      "event_types": ["mentoring_generated"],
+      "type": "info",
+      "conditions": [{"field": "kind", "operator": "eq", "value": "reframe"}],
+      "title": "SisFlow — сменим подход",
+      "body": "{{.message}}"
+    },
+    {
+      "id": "learning-course-completed",
+      "enabled": true,
+      "event_types": ["course_completed"],
+      "type": "info",
+      "title": "SisFlow — курс завершён",
+      "body": "Поздравляю! Учебный курс {{.courseId}} завершён."
+    }
+  ]
+}
+```
+
+The temporary `stage7-12-e2e-attempt` rule for `attempt_completed` is intentionally
+not included: it was a diagnostic notification, not a user-facing business rule.
+
+The assignment-creation producer belongs to Evgenia Core: this SisFlow repository
+currently contains only the Core-to-SisFlow assignment execution hand-off, not
+the assignment creation transaction. Therefore these event contracts are ready
+here, but a real assignment notification requires Core to emit the event after
+its assignment is persisted. Dialogue request production likewise waits for the
+Host/Trainer/Curator dialogue-request workflow.

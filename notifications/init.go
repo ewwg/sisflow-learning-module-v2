@@ -12,7 +12,9 @@ type Config struct {
 	} `json:"windows"`
 	Email    EmailConfig `json:"email"`
 	Telegram struct {
-		Token string `json:"token"`
+		Token  string              `json:"token"`
+		ChatID int64               `json:"chat_id"`
+		Proxy  TelegramProxyConfig `json:"proxy"`
 	} `json:"telegram"`
 	Push struct {
 		CredentialsPath string `json:"credentials_path"`
@@ -34,7 +36,7 @@ func InitService(ctx context.Context, cfg Config, db *sql.DB) (*MultiChannelServ
 
 	// Telegram
 	if cfg.Telegram.Token != "" {
-		tgSender, err := NewTelegramSender(cfg.Telegram.Token)
+		tgSender, err := NewTelegramSenderWithConfig(cfg.Telegram.Token, cfg.Telegram.ChatID, cfg.Telegram.Proxy)
 		if err != nil {
 			return nil, err
 		}

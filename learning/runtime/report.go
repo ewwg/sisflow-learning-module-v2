@@ -22,6 +22,7 @@ type LearningReport struct {
 	Mentoring                   []LearningReportEvent `json:"mentoring"`
 	ComponentTelemetry          []LearningReportEvent `json:"componentTelemetry"`
 	ExerciseAttemptCorrelations []map[string]any      `json:"exerciseAttemptCorrelations"`
+	TaskLifecycle               []map[string]any      `json:"taskLifecycle"`
 	PhotoChoiceAttempts         []map[string]any      `json:"photoChoiceAttempts"`
 	ExerciseMetrics             map[string]any        `json:"exerciseMetrics"`
 	BehaviorAdaptations         []map[string]any      `json:"behaviorAdaptations"`
@@ -61,6 +62,7 @@ type LearningReportSummary struct {
 	RouteDecisions                int `json:"routeDecisions"`
 	ComponentEvents               int `json:"componentEvents"`
 	ExerciseAttemptCorrelations   int `json:"exerciseAttemptCorrelations"`
+	TaskLifecycle                 int `json:"taskLifecycle"`
 	PhotoChoiceAttempts           int `json:"photoChoiceAttempts"`
 	BehaviorUpdates               int `json:"behaviorUpdates"`
 	BehaviorApplicationsConfirmed int `json:"behaviorApplicationsConfirmed"`
@@ -94,6 +96,7 @@ func (r *LearningRuntime) LearningReport() LearningReport {
 		Mentoring:                   []LearningReportEvent{},
 		ComponentTelemetry:          []LearningReportEvent{},
 		ExerciseAttemptCorrelations: []map[string]any{},
+		TaskLifecycle:               []map[string]any{},
 		PhotoChoiceAttempts:         []map[string]any{},
 		ExerciseMetrics:             map[string]any{},
 		BehaviorAdaptations:         []map[string]any{},
