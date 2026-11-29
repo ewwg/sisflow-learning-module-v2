@@ -7,6 +7,8 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	"github.com/sisflow/learning-module/learning/coursegraph"
 )
 
 type Spec struct {
@@ -166,9 +168,10 @@ type MediaAssignment struct {
 	Strict           bool     `json:"strict,omitempty"`
 }
 type Assembly struct {
-	Template  string      `json:"template"`
-	Entry     string      `json:"entry"`
-	UnitGraph []GraphUnit `json:"unit_graph"`
+	Template        string             `json:"template"`
+	Entry           string             `json:"entry"`
+	UnitGraph       []GraphUnit        `json:"unit_graph"`
+	TransitionGraph *coursegraph.Graph `json:"transition_graph,omitempty"`
 }
 type GraphUnit struct {
 	ID           string `json:"id"`
@@ -558,6 +561,34 @@ func (s Spec) Validate() []string {
 			if v != "" {
 				ref(units[v], p+"."+n, v, &e)
 			}
+		}
+	}
+	if g := s.Assembly.TransitionGraph; g != nil {
+		for i, unit := range s.Assembly.UnitGraph {
+			if unit.Next != "" || unit.OnCorrect != "" || unit.OnWrong != "" || unit.OnIncomplete != "" {
+				e = append(e, fmt.Sprintf("assembly.unit_graph[%d]: legacy transition fields must be empty when assembly.transition_graph is present", i))
+			}
+		}
+		for _, graphErr := range g.Validate() {
+			e = append(e, "assembly.transition_graph."+graphErr)
+		}
+		graphUnitRefs := map[string]bool{}
+		for _, node := range g.Nodes {
+			if node.Kind != coursegraph.NodeKindUnit || node.UnitRef == "" {
+				continue
+			}
+			if !units[node.UnitRef] {
+				e = append(e, "assembly.transition_graph.nodes."+node.ID+".unit_ref: unresolved assembly.unit_graph reference "+node.UnitRef)
+			}
+			graphUnitRefs[node.UnitRef] = true
+		}
+		for id := range units {
+			if !graphUnitRefs[id] {
+				e = append(e, "assembly.transition_graph: missing unit node for assembly.unit_graph unit "+id)
+			}
+		}
+		if entry, ok := graphUnitRefs[s.Assembly.Entry]; !ok || !entry {
+			e = append(e, "assembly.transition_graph.entry: entry unit must reference assembly.entry")
 		}
 	}
 	// Production-quality checks: every declared skill must be taught and assessed,

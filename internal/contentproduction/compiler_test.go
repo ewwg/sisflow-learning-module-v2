@@ -3,6 +3,8 @@ package contentproduction
 import (
 	"encoding/json"
 	"testing"
+
+	"github.com/sisflow/learning-module/learning/coursegraph"
 )
 
 func TestCompileCanonicalSpecToRuntimeBundle(t *testing.T) {
@@ -241,5 +243,32 @@ func TestValidateRequiresExplicitTopicForAmbiguousCanonicalContext(t *testing.T)
 	s.Curriculum.Modules[0].Topics = append(s.Curriculum.Modules[0].Topics, Topic{ID: "t2", CanonicalCode: "garment_features", Title: "Features", Context: "ctx1"})
 	if errs := s.Validate(); len(errs) == 0 {
 		t.Fatal("expected canonical exercise with ambiguous context to require topic")
+	}
+}
+
+func TestCompileCarriesTransitionGraphIntoRuntimeCourse(t *testing.T) {
+	s := fixture()
+	s.Assembly.Entry = "mat1"
+	s.Assembly.UnitGraph = []GraphUnit{{ID: "mat1", Type: "topic"}, {ID: "ex1", Type: "exercise"}}
+	for i := range s.Assembly.UnitGraph {
+		s.Assembly.UnitGraph[i].Next = ""
+		s.Assembly.UnitGraph[i].OnCorrect = ""
+		s.Assembly.UnitGraph[i].OnWrong = ""
+		s.Assembly.UnitGraph[i].OnIncomplete = ""
+	}
+	s.Assembly.TransitionGraph = &coursegraph.Graph{Version: 1, Entry: "mat1-node", Nodes: []coursegraph.Node{
+		{ID: "mat1-node", Kind: coursegraph.NodeKindUnit, UnitRef: "mat1"},
+		{ID: "ex1-node", Kind: coursegraph.NodeKindUnit, UnitRef: "ex1"},
+		{ID: "finished", Kind: coursegraph.NodeKindTerminal, TerminalState: coursegraph.TerminalStateFinished},
+	}, Transitions: []coursegraph.Transition{
+		{ID: "continue", From: "mat1-node", Action: "continue", Condition: coursegraph.Condition{Type: coursegraph.ConditionAlways}, To: "ex1-node"},
+		{ID: "finish", From: "ex1-node", Action: "submit", Condition: coursegraph.Condition{Type: coursegraph.ConditionEvaluation, Outcome: coursegraph.OutcomeCorrect}, To: "finished"},
+	}}
+	b, err := s.Compile(map[string]json.RawMessage{"scr-topic": json.RawMessage(`{}`), "scr-exercise": json.RawMessage(`{}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b.Course.TransitionGraph == nil || b.Course.TransitionGraph.Entry != "mat1-node" || len(b.Course.TransitionGraph.Transitions) != 2 {
+		t.Fatalf("transition graph not carried into runtime course: %+v", b.Course.TransitionGraph)
 	}
 }

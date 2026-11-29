@@ -1,6 +1,11 @@
 package runtime
 
-import "sort"
+import (
+	"sort"
+	"strings"
+
+	"github.com/sisflow/learning-module/learning/coursegraph"
+)
 
 type UnitProgressStatus string
 
@@ -165,6 +170,67 @@ func (p *ProgressEngine) DecideNext(unit CourseUnit, units []CourseUnit, current
 		target, reason = units[currentIndex+1].ID, "sequential_fallback"
 	}
 	p.lastDecision = &ProgressDecision{FromUnitID: unit.ID, ToUnitID: target, Reason: reason}
+	return target, reason
+}
+
+// DecideNextWithGraph resolves navigation from the canonical Transition Graph.
+// When a graph is present it is authoritative: no legacy or sequential fallback
+// is used if a matching transition is absent.
+func (p *ProgressEngine) DecideNextWithGraph(unit CourseUnit, units []CourseUnit, currentIndex int, ctx CourseActionContext, graph *coursegraph.Graph) (string, string) {
+	if graph == nil {
+		return p.DecideNext(unit, units, currentIndex, ctx)
+	}
+	nodeByUnit := make(map[string]string, len(graph.Nodes))
+	nodes := make(map[string]coursegraph.Node, len(graph.Nodes))
+	for _, node := range graph.Nodes {
+		nodes[node.ID] = node
+		if node.Kind == coursegraph.NodeKindUnit {
+			nodeByUnit[node.UnitRef] = node.ID
+		}
+	}
+	from := nodeByUnit[unit.ID]
+	actions := []string{"continue", "complete_course"}
+	if !ctx.ForceNext && (ctx.LastEvaluationCorrect != nil || ctx.ExerciseIncomplete) {
+		actions = []string{"submit"}
+	}
+	var outcome coursegraph.EvaluationOutcome
+	switch {
+	case ctx.ExerciseIncomplete:
+		outcome = coursegraph.OutcomeIncomplete
+	case ctx.LastEvaluationCorrect != nil && *ctx.LastEvaluationCorrect:
+		outcome = coursegraph.OutcomeCorrect
+	case ctx.LastEvaluationCorrect != nil:
+		outcome = coursegraph.OutcomeIncorrect
+	}
+	var targetNode, selectedAction string
+	for _, action := range actions {
+		for _, tr := range graph.Transitions {
+			if tr.From != from || tr.Action != action {
+				continue
+			}
+			if tr.Condition.Type == coursegraph.ConditionAlways || (tr.Condition.Type == coursegraph.ConditionEvaluation && tr.Condition.Outcome == outcome) {
+				targetNode, selectedAction = tr.To, action
+				break
+			}
+		}
+		if targetNode != "" {
+			break
+		}
+	}
+	target, reason := "", "transition_graph:no_matching_transition:"+strings.Join(actions, ",")
+	if targetNode != "" {
+		if node, ok := nodes[targetNode]; ok && node.Kind == coursegraph.NodeKindUnit {
+			target = node.UnitRef
+		}
+		if node, ok := nodes[targetNode]; ok && node.Kind == coursegraph.NodeKindUnit {
+			reason = "transition_graph:" + selectedAction
+		} else if ok && node.Kind == coursegraph.NodeKindTerminal {
+			reason = "transition_graph:terminal:" + string(node.TerminalState)
+		}
+	}
+	if p != nil {
+		p.lastDecision = &ProgressDecision{FromUnitID: unit.ID, ToUnitID: target, Reason: reason}
+	}
 	return target, reason
 }
 

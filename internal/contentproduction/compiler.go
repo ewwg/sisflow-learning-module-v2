@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+
+	"github.com/sisflow/learning-module/learning/coursegraph"
 )
 
 // RuntimeBundle is the existing SisFlow runtime bundle contract consumed by Core.
@@ -15,11 +17,12 @@ type RuntimeBundle struct {
 	PhotoSlots map[string]RuntimePhotoSlot `json:"photo_slots"`
 }
 type RuntimeCourse struct {
-	ID      string        `json:"id"`
-	Version string        `json:"version"`
-	Title   string        `json:"title"`
-	Entry   string        `json:"entry"`
-	Units   []RuntimeUnit `json:"units"`
+	ID              string             `json:"id"`
+	Version         string             `json:"version"`
+	Title           string             `json:"title"`
+	Entry           string             `json:"entry"`
+	TransitionGraph *coursegraph.Graph `json:"transition_graph,omitempty"`
+	Units           []RuntimeUnit      `json:"units"`
 }
 type RuntimeUnit struct {
 	ID           string  `json:"id"`
@@ -93,6 +96,12 @@ func (s Spec) Compile(screens map[string]json.RawMessage) (RuntimeBundle, error)
 		return RuntimeBundle{}, fmt.Errorf("runtime screens are empty")
 	}
 	b := RuntimeBundle{Course: RuntimeCourse{ID: s.Course.ID, Version: s.Course.Version, Title: s.Course.Title, Entry: s.Assembly.Entry}, Screens: screens, Contents: map[string]RuntimeContent{}, Exercises: map[string]RuntimeExercise{}, PhotoSlots: map[string]RuntimePhotoSlot{}}
+	if s.Assembly.TransitionGraph != nil {
+		graphCopy := *s.Assembly.TransitionGraph
+		graphCopy.Nodes = append([]coursegraph.Node(nil), s.Assembly.TransitionGraph.Nodes...)
+		graphCopy.Transitions = append([]coursegraph.Transition(nil), s.Assembly.TransitionGraph.Transitions...)
+		b.Course.TransitionGraph = &graphCopy
+	}
 	materialByID := map[string]struct {
 		lesson   Lesson
 		material Material

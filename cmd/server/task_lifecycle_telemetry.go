@@ -16,7 +16,7 @@ func buildTaskLifecycleTelemetry(events []learningruntime.LearningReportEvent, c
 		key                                                                                                string
 		first                                                                                              int
 		request, created, rendered, tabVisibilityObserved, tabVisible, started, clientSubmitted, evaluated bool
-		courseID, unitID, taskEventID, taskInstanceID, exerciseID                                          string
+		courseID, unitID, taskEventID, taskInstanceID, exerciseID, taskID                                  string
 		clientAttemptIDs                                                                                   []string
 		result                                                                                             any
 		correct                                                                                            any
@@ -69,6 +69,9 @@ func buildTaskLifecycleTelemetry(events []learningruntime.LearningReportEvent, c
 			if v := stringValue(p["exercise_id"]); v != "" {
 				item.exerciseID = v
 			}
+			if v := stringValue(p["task_id"]); v != "" {
+				item.taskID = v
+			}
 			switch event.Type {
 			case "adaptive_task_requested":
 				item.request = true
@@ -99,6 +102,12 @@ func buildTaskLifecycleTelemetry(events []learningruntime.LearningReportEvent, c
 			}
 			if item.taskInstanceID == "" {
 				item.taskInstanceID = key
+			}
+			if item.exerciseID == "" {
+				item.exerciseID = stringValue(p["exercise_id"])
+			}
+			if item.taskID == "" {
+				item.taskID = stringValue(p["task_id"])
 			}
 			switch event.Type {
 			case "exercise_rendered":
@@ -195,6 +204,19 @@ func buildTaskLifecycleTelemetry(events []learningruntime.LearningReportEvent, c
 		default:
 			diagnosis = "unclassified"
 		}
+		adaptiveGenerationObserved := item.request || item.created || item.failureReason != ""
+		adaptiveGenerationStatus := "not_observed"
+		switch {
+		case item.request && item.created:
+			adaptiveGenerationStatus = "created"
+		case item.request:
+			adaptiveGenerationStatus = "requested_not_created"
+		case item.created:
+			adaptiveGenerationStatus = "created_without_request"
+		case item.failureReason != "":
+			adaptiveGenerationStatus = item.failureReason
+		}
+
 		ms := func(from, to time.Time) any {
 			if from.IsZero() || to.IsZero() || to.Before(from) {
 				return nil
@@ -203,10 +225,13 @@ func buildTaskLifecycleTelemetry(events []learningruntime.LearningReportEvent, c
 		}
 		out = append(out, map[string]any{
 			"task_key": item.key, "task_event_id": item.taskEventID, "task_instance_id": item.taskInstanceID,
-			"course_id": item.courseID, "unit_id": item.unitID, "exercise_id": item.exerciseID,
+			"course_id": item.courseID, "unit_id": item.unitID, "exercise_id": item.exerciseID, "task_id": item.taskID,
 			"stage": stage, "diagnosis": diagnosis,
-			"requested": item.request, "created": item.created, "rendered": item.rendered,
-			"tab_visibility_observed": item.tabVisibilityObserved, "tab_visible": item.tabVisible, "attempt_started": item.started, "client_submitted": item.clientSubmitted,
+			"requested": item.request, "created": item.created,
+			"adaptive_generation_observed": adaptiveGenerationObserved,
+			"adaptive_generation_status":   adaptiveGenerationStatus,
+			"rendered":                     item.rendered,
+			"tab_visibility_observed":      item.tabVisibilityObserved, "tab_visible": item.tabVisible, "attempt_started": item.started, "client_submitted": item.clientSubmitted,
 			"server_evaluated": item.evaluated, "result": item.result, "correct": item.correct,
 			"client_attempt_ids": item.clientAttemptIDs, "failure_reason": item.failureReason,
 			"requested_at": optionalTime(item.requestedAt), "created_at": optionalTime(item.createdAt),

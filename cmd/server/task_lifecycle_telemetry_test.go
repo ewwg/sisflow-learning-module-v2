@@ -85,3 +85,31 @@ func TestBuildTaskLifecycleTelemetryDoesNotAssumeVisibilityWhenUnobserved(t *tes
 		t.Fatalf("expected visibility-unobserved diagnosis, got %#v", got)
 	}
 }
+func TestBuildTaskLifecycleTelemetryKeepsCourseRendererIdentityWithoutAdaptiveEvents(t *testing.T) {
+	base := time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC)
+	taskInstanceID := "course-a:unit-a:exercise-a:task:mount-1"
+	events := []learningruntime.LearningReportEvent{
+		{At: base, Type: "exercise_rendered", Payload: map[string]any{
+			"course_id": "course-a", "unit_id": "unit-a", "exercise_id": "exercise-a",
+			"task_id": "task-a", "task_instance_id": taskInstanceID,
+		}},
+		{At: base.Add(time.Second), Type: "exercise_attempt_started", Payload: map[string]any{
+			"course_id": "course-a", "unit_id": "unit-a", "exercise_id": "exercise-a",
+			"task_id": "task-a", "task_instance_id": taskInstanceID,
+		}},
+	}
+	got := buildTaskLifecycleTelemetry(events, nil)
+	if len(got) != 1 {
+		t.Fatalf("got %d lifecycle rows, want 1: %#v", len(got), got)
+	}
+	row := got[0]
+	if row["exercise_id"] != "exercise-a" || row["task_id"] != "task-a" {
+		t.Fatalf("exercise/task identity was lost: %#v", row)
+	}
+	if row["adaptive_generation_observed"] != false || row["adaptive_generation_status"] != "not_observed" {
+		t.Fatalf("absence of adaptive events must be explicit, not treated as a failed creation: %#v", row)
+	}
+	if row["diagnosis"] != "attempt_started_no_submission" {
+		t.Fatalf("diagnosis=%v, want attempt_started_no_submission", row["diagnosis"])
+	}
+}

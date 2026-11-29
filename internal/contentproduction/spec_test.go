@@ -3,6 +3,8 @@ package contentproduction
 import (
 	"strings"
 	"testing"
+
+	"github.com/sisflow/learning-module/learning/coursegraph"
 )
 
 func fixture() Spec {
@@ -217,5 +219,81 @@ func TestMediaAssignmentRejectsInvalidTTL(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("expected TTL validation error, got %v", errs)
+	}
+}
+
+func TestCourseDefinitionAcceptsTransitionGraphV1(t *testing.T) {
+	s := fixture()
+	for i := range s.Assembly.UnitGraph {
+		s.Assembly.UnitGraph[i].Next = ""
+		s.Assembly.UnitGraph[i].OnCorrect = ""
+		s.Assembly.UnitGraph[i].OnWrong = ""
+		s.Assembly.UnitGraph[i].OnIncomplete = ""
+	}
+	s.Assembly.TransitionGraph = &coursegraph.Graph{
+		Version: 1,
+		Entry:   "u1",
+		Nodes: []coursegraph.Node{
+			{ID: "u1-node", Kind: coursegraph.NodeKindUnit, UnitRef: "u1"},
+			{ID: "u2-node", Kind: coursegraph.NodeKindUnit, UnitRef: "u2"},
+			{ID: "finished", Kind: coursegraph.NodeKindTerminal, TerminalState: coursegraph.TerminalStateFinished},
+		},
+		Transitions: []coursegraph.Transition{
+			{ID: "u1-next", From: "u1-node", Action: "continue", Condition: coursegraph.Condition{Type: coursegraph.ConditionAlways}, To: "u2-node"},
+			{ID: "u2-finish", From: "u2-node", Action: "complete_course", Condition: coursegraph.Condition{Type: coursegraph.ConditionAlways}, To: "finished"},
+		},
+	}
+	// The graph entry is a node ID; the CPS entry remains the referenced runtime unit ID.
+	s.Assembly.TransitionGraph.Entry = "u1-node"
+	if errs := s.Validate(); len(errs) != 0 {
+		t.Fatalf("valid graph-bearing spec rejected: %v", errs)
+	}
+}
+
+func TestCourseDefinitionRejectsTransitionGraphUnitReferenceMismatch(t *testing.T) {
+	s := fixture()
+	for i := range s.Assembly.UnitGraph {
+		s.Assembly.UnitGraph[i].Next = ""
+		s.Assembly.UnitGraph[i].OnCorrect = ""
+		s.Assembly.UnitGraph[i].OnWrong = ""
+		s.Assembly.UnitGraph[i].OnIncomplete = ""
+	}
+	s.Assembly.TransitionGraph = &coursegraph.Graph{
+		Version: 1,
+		Entry:   "u1",
+		Nodes: []coursegraph.Node{
+			{ID: "u1", Kind: coursegraph.NodeKindUnit, UnitRef: "u1"},
+			{ID: "u2", Kind: coursegraph.NodeKindUnit, UnitRef: "missing-unit"},
+			{ID: "done", Kind: coursegraph.NodeKindTerminal, TerminalState: coursegraph.TerminalStateFinished},
+		},
+		Transitions: []coursegraph.Transition{
+			{ID: "one", From: "u1", Action: "continue", Condition: coursegraph.Condition{Type: coursegraph.ConditionAlways}, To: "u2"},
+			{ID: "two", From: "u2", Action: "complete_course", Condition: coursegraph.Condition{Type: coursegraph.ConditionAlways}, To: "done"},
+		},
+	}
+	joined := strings.Join(s.Validate(), "\n")
+	if !strings.Contains(joined, "unresolved assembly.unit_graph reference missing-unit") {
+		t.Fatalf("expected unresolved unit_ref error, got:\n%s", joined)
+	}
+}
+
+func TestCourseDefinitionRejectsCompetingLegacyAndV1Routes(t *testing.T) {
+	s := fixture()
+	s.Assembly.TransitionGraph = &coursegraph.Graph{
+		Version: 1,
+		Entry:   "u1",
+		Nodes: []coursegraph.Node{
+			{ID: "u1", Kind: coursegraph.NodeKindUnit, UnitRef: "u1"},
+			{ID: "u2", Kind: coursegraph.NodeKindUnit, UnitRef: "u2"},
+			{ID: "done", Kind: coursegraph.NodeKindTerminal, TerminalState: coursegraph.TerminalStateFinished},
+		},
+		Transitions: []coursegraph.Transition{
+			{ID: "one", From: "u1", Action: "continue", Condition: coursegraph.Condition{Type: coursegraph.ConditionAlways}, To: "u2"},
+			{ID: "two", From: "u2", Action: "complete_course", Condition: coursegraph.Condition{Type: coursegraph.ConditionAlways}, To: "done"},
+		},
+	}
+	joined := strings.Join(s.Validate(), "\n")
+	if !strings.Contains(joined, "legacy transition fields must be empty") {
+		t.Fatalf("expected competing route source error, got:\n%s", joined)
 	}
 }

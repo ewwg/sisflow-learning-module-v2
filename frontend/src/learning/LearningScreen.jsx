@@ -603,9 +603,9 @@ function LearningReportPanel({ courseId }) {
                         </div>
                     )}
                     {Array.isArray(report.taskLifecycle) && report.taskLifecycle.length > 0 && (
-                        <section className="learning-report__task-lifecycle" aria-label="Жизненный цикл адаптивных заданий">
+                        <section className="learning-report__task-lifecycle" aria-label="Жизненный цикл заданий">
                             <h3>Жизненный цикл заданий</h3>
-                            <p>Рендер и активность вкладки фиксируются клиентом раздельно; факт оценки подтверждается серверным журналом. Активная вкладка не доказывает, что пользователь фактически смотрел на задание.</p>
+                            <p>Рендер и активность вкладки фиксируются клиентом раздельно; факт оценки подтверждается серверным журналом. Запрос и создание показываются только при наличии событий адаптивного генератора.</p>
                             <div className="learning-report__task-stages">
                                 {Object.entries(taskStageLabels).map(([stage, label]) => {
                                     const count = report.taskLifecycle.filter((task) => task.stage === stage).length;
@@ -619,7 +619,10 @@ function LearningReportPanel({ courseId }) {
                                         <span className={`learning-report__task-status is-${String(task.stage || "unknown").replace(/[^a-z0-9_-]/gi, "-")}`}>
                                             {taskStageLabels[task.stage] || task.stage || "Статус неизвестен"}
                                         </span>
-                                        <small>{[task.course_id, task.unit_id, task.task_event_id].filter(Boolean).join(" · ")}</small>
+                                        <small>{[task.course_id, task.unit_id, task.task_id, task.task_event_id].filter(Boolean).join(" · ")}</small>
+                                        {task.adaptive_generation_status === "not_observed"
+                                            ? <small>События адаптивного запроса/создания не зарегистрированы</small>
+                                            : <small>Адаптивная генерация: {task.adaptive_generation_status}</small>}
                                         {task.failure_reason && <small>Причина: {task.failure_reason}</small>}
                                         {Array.isArray(task.client_attempt_ids) && task.client_attempt_ids.length > 0 && (
                                             <small>Попытки: {task.client_attempt_ids.join(", ")}</small>

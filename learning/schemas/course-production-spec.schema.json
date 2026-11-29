@@ -283,6 +283,9 @@
             },
             "additionalProperties": false
           }
+        },
+        "transition_graph": {
+          "$ref": "./course-transition-graph.schema.json"
         }
       },
       "additionalProperties": false

@@ -3,6 +3,8 @@ package runtime
 import (
 	"fmt"
 	"strings"
+
+	"github.com/sisflow/learning-module/learning/coursegraph"
 )
 
 var validUnitTypes = map[string]bool{
@@ -88,17 +90,44 @@ func ValidateCourseBundle(cb *CourseBundle, registry Registry) error {
 			"course.entry %q not found among units", c.Entry))
 	}
 
-	// ─── 4. Terminal unit (next=null) ─────────────────
-
-	hasTerminal := false
-	for _, u := range c.Units {
-		if u.Next == nil {
-			hasTerminal = true
-			break
+	// ─── 4. Navigation contract ────────────────────────
+	if c.TransitionGraph != nil {
+		for _, graphErr := range c.TransitionGraph.Validate() {
+			errors = append(errors, "course.transition_graph."+graphErr)
 		}
-	}
-	if !hasTerminal {
-		errors = append(errors, "no unit has next=null (course is infinite)")
+		graphUnits := map[string]bool{}
+		for _, node := range c.TransitionGraph.Nodes {
+			if node.Kind == coursegraph.NodeKindUnit {
+				if !unitIDs[node.UnitRef] {
+					errors = append(errors, fmt.Sprintf("course.transition_graph node %q references unknown unit %q", node.ID, node.UnitRef))
+				}
+				graphUnits[node.UnitRef] = true
+			}
+		}
+		for id := range unitIDs {
+			if !graphUnits[id] {
+				errors = append(errors, "course.transition_graph missing unit node for "+id)
+			}
+		}
+		if graphEntryUnit := courseGraphEntryUnit(c.TransitionGraph); graphEntryUnit != c.Entry {
+			errors = append(errors, "course.transition_graph entry must reference course.entry")
+		}
+		for i, unit := range c.Units {
+			if unit.Next != nil || unit.OnCorrect != nil || unit.OnWrong != nil || unit.OnIncomplete != nil {
+				errors = append(errors, fmt.Sprintf("units[%d]: legacy navigation fields must be empty when transition_graph is present", i))
+			}
+		}
+	} else {
+		hasTerminal := false
+		for _, u := range c.Units {
+			if u.Next == nil {
+				hasTerminal = true
+				break
+			}
+		}
+		if !hasTerminal {
+			errors = append(errors, "no unit has next=null (course is infinite)")
+		}
 	}
 
 	// ─── 5. Per-unit checks ───────────────────────────
@@ -721,4 +750,16 @@ func validateBehavior(behavior map[string]any, label string) error {
 	}
 
 	return nil
+}
+
+func courseGraphEntryUnit(graph *coursegraph.Graph) string {
+	if graph == nil {
+		return ""
+	}
+	for _, node := range graph.Nodes {
+		if node.ID == graph.Entry && node.Kind == coursegraph.NodeKindUnit {
+			return node.UnitRef
+		}
+	}
+	return ""
 }

@@ -686,7 +686,7 @@ func (r *LearningRuntime) moveNextWithContext(
 				ctx.ExerciseIncomplete = true
 			}
 		}
-		target, reason := r.Progress.DecideNext(oldUnit, r.Course.Course.Units, r.Course.CurrentUnitIndex, ctx)
+		target, reason := r.Progress.DecideNextWithGraph(oldUnit, r.Course.Course.Units, r.Course.CurrentUnitIndex, ctx, r.Course.Course.TransitionGraph)
 		ctx.NextTarget = target
 		ctx.UseNextTarget = true
 		if r.Metrics != nil {

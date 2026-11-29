@@ -1,6 +1,10 @@
 package runtime
 
-import "fmt"
+import (
+	"fmt"
+
+	"github.com/sisflow/learning-module/learning/coursegraph"
+)
 
 type CourseActionContext struct {
 	LastEvaluationCorrect *bool
@@ -31,6 +35,7 @@ type CourseDefinition struct {
 	Title              string                   `json:"title"`
 	Description        string                   `json:"description"`
 	Entry              string                   `json:"entry"`
+	TransitionGraph    *coursegraph.Graph       `json:"transition_graph,omitempty"`
 	Behavior           map[string]any           `json:"behavior,omitempty"`
 	BehaviorAdaptation BehaviorAdaptationConfig `json:"behaviorAdaptation,omitempty"`
 	Units              []CourseUnit             `json:"units"`

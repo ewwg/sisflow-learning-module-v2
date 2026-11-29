@@ -1,6 +1,10 @@
 package runtime
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/sisflow/learning-module/learning/coursegraph"
+)
 
 func ptr(s string) *string { return &s }
 
@@ -192,5 +196,29 @@ func TestUnvisitedExerciseRemainsNotStartedAfterDirectTreeNavigation(t *testing.
 	snapshot := engine.Snapshot("last", units)
 	if snapshot.Units[1].Status != UnitNotStarted {
 		t.Fatalf("unvisited intermediate exercise must remain not_started, got %q", snapshot.Units[1].Status)
+	}
+}
+
+func TestProgressEngineUsesCanonicalTransitionGraph(t *testing.T) {
+	correct := true
+	graph := &coursegraph.Graph{Version: 1, Entry: "question-node", Nodes: []coursegraph.Node{
+		{ID: "question-node", Kind: coursegraph.NodeKindUnit, UnitRef: "question"},
+		{ID: "remedial-node", Kind: coursegraph.NodeKindUnit, UnitRef: "remedial"},
+		{ID: "finished", Kind: coursegraph.NodeKindTerminal, TerminalState: coursegraph.TerminalStateFinished},
+	}, Transitions: []coursegraph.Transition{
+		{ID: "correct", From: "question-node", Action: "submit", Condition: coursegraph.Condition{Type: coursegraph.ConditionEvaluation, Outcome: coursegraph.OutcomeCorrect}, To: "finished"},
+		{ID: "incorrect", From: "question-node", Action: "submit", Condition: coursegraph.Condition{Type: coursegraph.ConditionEvaluation, Outcome: coursegraph.OutcomeIncorrect}, To: "remedial-node"},
+		{ID: "remedial-finish", From: "remedial-node", Action: "continue", Condition: coursegraph.Condition{Type: coursegraph.ConditionAlways}, To: "finished"},
+	}}
+	engine := NewProgressEngine()
+	unit := CourseUnit{ID: "question", Type: "exercise"}
+	target, reason := engine.DecideNextWithGraph(unit, []CourseUnit{unit, {ID: "remedial"}}, 0, CourseActionContext{LastEvaluationCorrect: &correct}, graph)
+	if target != "" || reason != "transition_graph:terminal:finished" {
+		t.Fatalf("correct route = %q (%q), want terminal", target, reason)
+	}
+	wrong := false
+	target, reason = engine.DecideNextWithGraph(unit, []CourseUnit{unit, {ID: "remedial"}}, 0, CourseActionContext{LastEvaluationCorrect: &wrong}, graph)
+	if target != "remedial" || reason != "transition_graph:submit" {
+		t.Fatalf("incorrect route = %q (%q), want remedial", target, reason)
 	}
 }

@@ -3,6 +3,7 @@ package contentproduction
 import (
 	"fmt"
 	"sort"
+	"github.com/sisflow/learning-module/learning/coursegraph"
 )
 
 // QualityReport is a deterministic summary of the production gates.
@@ -58,6 +59,33 @@ func ValidateRuntimeBundle(b RuntimeBundle) []string {
 	}
 	if _, ok := unitIDs[b.Course.Entry]; !ok {
 		errs = append(errs, "runtime.course.entry: unresolved unit "+b.Course.Entry)
+	}
+	if graph := b.Course.TransitionGraph; graph != nil {
+		for _, graphErr := range graph.Validate() {
+			errs = append(errs, "runtime.course.transition_graph."+graphErr)
+		}
+		graphUnits := map[string]bool{}
+		entryUnit := ""
+		for _, node := range graph.Nodes {
+			if node.Kind != coursegraph.NodeKindUnit {
+				continue
+			}
+			if _, ok := unitIDs[node.UnitRef]; !ok {
+				errs = append(errs, fmt.Sprintf("runtime transition node %s: unit %s missing", node.ID, node.UnitRef))
+			}
+			graphUnits[node.UnitRef] = true
+			if node.ID == graph.Entry {
+				entryUnit = node.UnitRef
+			}
+		}
+		if entryUnit != b.Course.Entry {
+			errs = append(errs, "runtime.course.transition_graph.entry must reference course.entry")
+		}
+		for id := range unitIDs {
+			if !graphUnits[id] {
+				errs = append(errs, "runtime.course.transition_graph missing unit node for "+id)
+			}
+		}
 	}
 	for _, u := range b.Course.Units {
 		if _, ok := b.Screens[u.Screen]; !ok {

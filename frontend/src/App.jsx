@@ -13,6 +13,7 @@ import SettingsScreen from "./settings/SettingsScreen";
 import ProgressScreen from "./progress/ProgressScreen";
 import ActivityHistoryScreen from "./history/ActivityHistoryScreen";
 import LearningListScreen from "./learning-list/LearningListScreen";
+import CourseTransitionGraph from "./course-graph/CourseTransitionGraph";
 
 import LadyPhotoCoursePlayer from "./learning/LadyPhotoCoursePlayer";
 
@@ -47,6 +48,7 @@ function App() {
                         {/* <Route path="/" element={<CourseCatalog />} /> */}
                         <Route path="/learning/:id" element={<LearningScreen />} />
                         <Route path="/learning" element={<LearningListScreen />} />
+                        <Route path="/course-graph" element={<CourseTransitionGraph />} />
                         <Route path="/lessons" element={<LessonsScreen />} />
                         <Route path="/progress" element={<ProgressScreen />} />
                         <Route path="/history" element={<ActivityHistoryScreen />} />
