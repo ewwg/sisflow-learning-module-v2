@@ -43,8 +43,7 @@ type learningApp struct {
 	behaviorPolicy      learningruntime.BehaviorPolicy
 	concepts            map[string]mastery.Concept
 	stabilityWindowSize int
-	notificationService notifications.Service
-	policyEngine        *notifications.PolicyEngine
+	policyOutbox        *notifications.PolicyOutbox
 
 	mu         sync.Mutex
 	sessions   map[string]*learningruntime.Session
@@ -197,7 +196,15 @@ func main() {
 	if err != nil {
 		log.Fatalf("initialize notification policy engine: %v", err)
 	}
+	var policyOutbox *notifications.PolicyOutbox
 	if db != nil {
+		policyOutbox = notifications.NewPolicyOutbox(db)
+		policyWorker := notifications.NewPolicyOutboxWorker(policyOutbox, policyEngine, "sisflow-policy-outbox")
+		go func() {
+			if err := policyWorker.Run(context.Background()); err != nil && err != context.Canceled {
+				log.Printf("notification policy outbox worker stopped: %v", err)
+			}
+		}()
 		retryWorker := notificationService.NewRetryWorker("sisflow-notifications")
 		go func() {
 			if err := retryWorker.Run(context.Background()); err != nil && err != context.Canceled {
@@ -210,8 +217,7 @@ func main() {
 
 	app := &learningApp{
 		db:                  db,
-		notificationService: notificationService,
-		policyEngine:        policyEngine,
+		policyOutbox:        policyOutbox,
 		resources:           cfg.Store,
 		registry:            cfg.Registry,
 		materials:           materials,
@@ -436,7 +442,6 @@ func (a *learningApp) syncLearningRuntimeEvents(sessionID, courseID string, acti
 		return fmt.Errorf("prepare runtime telemetry insert: %w", err)
 	}
 	defer stmt.Close()
-	policyEvents := make([]notifications.PolicyEvent, 0, len(events))
 	for index, event := range events {
 		kind := runtimeEventType(event.Type)
 		identity := fmt.Sprintf("%s|%s|%d|%d|%s|%s", sessionID, courseID, resetEpoch, index, event.Type, event.UnitID)
@@ -459,26 +464,30 @@ func (a *learningApp) syncLearningRuntimeEvents(sessionID, courseID string, acti
 		if marshalErr != nil {
 			return fmt.Errorf("encode runtime event %d: %w", index, marshalErr)
 		}
-		if _, err := stmt.Exec(sessionID, kind, string(encoded)); err != nil {
+		insertResult, err := stmt.Exec(sessionID, kind, string(encoded))
+		if err != nil {
 			return fmt.Errorf("insert runtime event %d (%s): %w", index, kind, err)
 		}
-		policyEvents = append(policyEvents, notifications.PolicyEvent{
-			ID: eventID, Type: event.Type, UserKey: "local-user", Payload: payload,
-		})
+		inserted, err := insertResult.RowsAffected()
+		if err != nil {
+			return fmt.Errorf("check runtime event %d insertion: %w", index, err)
+		}
+		// Only newly persisted runtime events enter the policy outbox. The
+		// source journal is replayed on every request, so enqueueing all rows
+		// here would generate a historical notification backlog after deploy.
+		if inserted > 0 && a.policyOutbox != nil {
+			if err := a.policyOutbox.EnqueueTx(context.Background(), tx, notifications.PolicyEvent{
+				ID: eventID, Type: event.Type, UserKey: "local-user", Payload: payload,
+			}); err != nil {
+				return fmt.Errorf("enqueue notification policy event %d (%s): %w", index, event.Type, err)
+			}
+		}
 	}
 	if err := rebuildSessionSkillResultsTx(tx, sessionID); err != nil {
 		return fmt.Errorf("rebuild session skill results: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit runtime telemetry: %w", err)
-	}
-	if a.policyEngine != nil {
-		for _, event := range policyEvents {
-			if err := a.policyEngine.Handle(context.Background(), event); err != nil {
-				// Notification delivery must not fail the learner's runtime action.
-				log.Printf("notification policy event %s (%s): %v", event.ID, event.Type, err)
-			}
-		}
 	}
 	return nil
 }

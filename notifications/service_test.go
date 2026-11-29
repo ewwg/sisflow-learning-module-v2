@@ -310,6 +310,44 @@ func TestNotificationPolicyFallbackUsesConfiguredChannels(t *testing.T) {
 	}
 }
 
+func TestNotificationPolicyExplicitMessageChannelsOverrideGlobalDefaults(t *testing.T) {
+	svc := NewService()
+	windows := &fakeSender{ch: ChannelWindows}
+	inapp := &fakeSender{ch: ChannelInApp}
+	svc.Register(windows)
+	svc.Register(inapp)
+	if err := svc.SetPolicy(PolicyConfig{Mode: "all", Channels: []Channel{ChannelWindows, ChannelInApp}}); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := svc.Send(context.Background(), Message{
+		UserID: 12, Channels: []Channel{ChannelInApp},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if windows.calls != 0 || inapp.calls != 1 {
+		t.Fatalf("explicit message channels must win: windows=%d inapp=%d", windows.calls, inapp.calls)
+	}
+}
+
+func TestNotificationPolicyGlobalChannelsAreDefaultsWhenMessageHasNone(t *testing.T) {
+	svc := NewService()
+	windows := &fakeSender{ch: ChannelWindows}
+	inapp := &fakeSender{ch: ChannelInApp}
+	svc.Register(windows)
+	svc.Register(inapp)
+	if err := svc.SetPolicy(PolicyConfig{Mode: "all", Channels: []Channel{ChannelWindows, ChannelInApp}}); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := svc.Send(context.Background(), Message{UserID: 13}); err != nil {
+		t.Fatal(err)
+	}
+	if windows.calls != 1 || inapp.calls != 1 {
+		t.Fatalf("global defaults must be used when message channels are empty: windows=%d inapp=%d", windows.calls, inapp.calls)
+	}
+}
+
 func TestNotificationPolicyRejectsUnknownMode(t *testing.T) {
 	if err := NewService().SetPolicy(PolicyConfig{Mode: "sometimes"}); err == nil {
 		t.Fatal("expected invalid mode error")
@@ -324,5 +362,56 @@ func TestServiceRetryWorkerInheritsAllPolicy(t *testing.T) {
 	worker := svc.NewRetryWorker("worker-all")
 	if worker.Mode != "all" {
 		t.Fatalf("retry worker mode = %q, want all", worker.Mode)
+	}
+}
+
+func TestNotificationPolicyAllPersistsWindowsAndInAppIndependently(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	now := time.Now().UTC()
+
+	mock.ExpectQuery("INSERT INTO public\\.notifications").
+		WithArgs("local-user", "course", "Title", "Body", nil, sqlmock.AnyArg(), "null").
+		WillReturnRows(sqlmock.NewRows([]string{"id", "user_id", "notification_type", "title", "body", "source_event_id", "created_at", "read_at"}).
+			AddRow(int64(101), "local-user", "course", "Title", "Body", nil, now, nil))
+
+	mock.ExpectQuery("INSERT INTO public\\.notification_deliveries").
+		WithArgs(int64(101), "windows").
+		WillReturnRows(sqlmock.NewRows([]string{"id", "notification_id", "channel", "status", "attempt_count", "last_error", "sent_at", "created_at", "updated_at"}).
+			AddRow(int64(1), int64(101), "windows", "processing", 1, nil, nil, now, now))
+	mock.ExpectExec("UPDATE public\\.notification_deliveries").
+		WithArgs(int64(101), "windows", "failed", "toast unavailable", nil).
+		WillReturnResult(sqlmock.NewResult(0, 1))
+
+	mock.ExpectQuery("INSERT INTO public\\.notification_deliveries").
+		WithArgs(int64(101), "inapp").
+		WillReturnRows(sqlmock.NewRows([]string{"id", "notification_id", "channel", "status", "attempt_count", "last_error", "sent_at", "created_at", "updated_at"}).
+			AddRow(int64(2), int64(101), "inapp", "processing", 1, nil, nil, now, now))
+	mock.ExpectExec("UPDATE public\\.notification_deliveries").
+		WithArgs(int64(101), "inapp", "sent", nil, sqlmock.AnyArg()).
+		WillReturnResult(sqlmock.NewResult(0, 1))
+
+	windows := &fakeSender{ch: ChannelWindows, err: errors.New("toast unavailable")}
+	inapp := &fakeSender{ch: ChannelInApp}
+	svc := NewService()
+	svc.SetStore(db)
+	svc.Register(windows)
+	svc.Register(inapp)
+	if err := svc.SetPolicy(PolicyConfig{Mode: "all", Channels: []Channel{ChannelWindows, ChannelInApp}}); err != nil {
+		t.Fatal(err)
+	}
+
+	err = svc.Send(context.Background(), Message{UserKey: "local-user", Type: "course", Title: "Title", Body: "Body"})
+	if err == nil || !strings.Contains(err.Error(), "toast unavailable") {
+		t.Fatalf("expected Windows failure to be reported while continuing In-App, got %v", err)
+	}
+	if windows.calls != 1 || inapp.calls != 1 {
+		t.Fatalf("all policy must attempt both channels: windows=%d inapp=%d", windows.calls, inapp.calls)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
 	}
 }

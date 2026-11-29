@@ -54,8 +54,10 @@ func (s *MultiChannelService) Send(ctx context.Context, msg Message) error {
 	if s == nil {
 		return fmt.Errorf("notification service is nil")
 	}
+	// Message.Channels is the rule-level selection. Global policy channels are
+	// defaults only and must not override an explicit per-message selection.
 	channels := msg.Channels
-	if len(s.policy.Channels) > 0 {
+	if len(channels) == 0 {
 		channels = s.policy.Channels
 	}
 	if len(channels) == 0 {

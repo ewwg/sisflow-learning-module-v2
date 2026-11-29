@@ -2,84 +2,148 @@
   "addr": ":8081",
   "database_url": "postgres://postgres:postgres@localhost:5432/sisflow?sslmode=disable",
   "extracted_dir": "C:/Go/sisflow-learning-module-v2/EXTRACTED",
-
-  "courses_dir":     "./learning/courses",
-  "courses_index":   "./learning/courses.index.json",
-  "registry":        "./learning/registry.json",
-  "glossary":        "./learning/glossary.json",
-  "concept_index":   "./learning/concept-index.json",
+  "courses_dir": "./learning/courses",
+  "courses_index": "./learning/courses.index.json",
+  "registry": "./learning/registry.json",
+  "glossary": "./learning/glossary.json",
+  "concept_index": "./learning/concept-index.json",
   "course_template": "./learning/templates/course-template.json",
-  "screens_dir":     "./learning/screens",
-  "content_dir":     "./learning/content",
-  "exercises_dir":   "./learning/exercises",
-  "static_dir":      "./learning/static",
+  "screens_dir": "./learning/screens",
+  "content_dir": "./learning/content",
+  "exercises_dir": "./learning/exercises",
+  "static_dir": "./learning/static",
   "notifications": {
-  "email": {
-  "smtp_host": "127.0.0.1",
-  "smtp_port": 2525,
-  "smtp_user": "",
-  "smtp_password": "",
-  "from": "sisflow@localhost"
-  },
     "windows": {
-    "enabled": true,
-    "app_id": "SisFlow"
-  },
-
-  "telegram": {
-    "token": ""
-  },
-  "push": {
-    "credentials_path": ""
-  },
-  "policy": {
-    "mode": "fallback",
-    "channels": ["windows","email", "telegram", "inapp"]
-  }
-},
-"admin_docs": {
-  "groups": [
-    { "id": "specs",     "title": "Спецификации курсов", "order": 1 },
-    { "id": "templates", "title": "Шаблоны",             "order": 2 },
-    { "id": "system",    "title": "Системные",           "order": 3 },
-    { "id": "docs",      "title": "Документы",           "order": 4 }
-  ],
-  "folders": [
-    { "path": "learning/specs",     "group": "specs" },
-    { "path": "learning/templates", "group": "templates" },
-    { "path": "learning/docs",      "group": "docs" }
-  ],
-  "files": [
-    {
-      "path": "learning/specs/construction.json",
-      "title": "Курс «Конструкция»",
-      "description": "Спецификация для курса про вырез, рукав, талию и подол. Собирается в womens-fashion-construction.",
-      "group": "specs"
+      "enabled": true,
+      "app_id": "SisFlow"
     },
-    {
-      "path": "learning/templates/course-template.json",
-      "title": "Шаблон экранов",
-      "description": "Общие экраны для всех курсов: welcome, topic, exercise, summary.",
-      "group": "templates"
-    },
-    {
-      "path": "learning/glossary.json",
-      "title": "Словарь терминов",
-      "description": "Термины для страницы /glossary: категории, определения, синонимы.",
-      "group": "system"
-    },
-    {
-      "path": "learning/concept-index.json",
-      "title": "Индекс фото",
-      "description": "Индекс концептов из корпуса фотографий. Генерируется tools/build-concept-index.mjs. Используется при сборке курсов.",
-      "group": "system"
-    },
-    {
-      "path": "learning/courses.index.json",
-      "title": "Список курсов",
-      "description": "Активные курсы, попадающие в каталог.",
-      "group": "system"
+    "policy": {
+      "mode": "all",
+      "channels": [
+        "windows",
+        "inapp"
+      ],
+      "rules": [
+        {
+          "id": "stage7-12-e2e-attempt",
+          "enabled": true,
+          "event_types": [
+            "attempt_completed"
+          ],
+          "type": "info",
+          "channels": [
+            "windows",
+            "inapp"
+          ],
+          "title": "SisFlow — E2E уведомление",
+          "body": "Попытка {{.exerciseId}} завершена. Результат: {{.result}}"
+        },
+        {
+          "id": "learning-reframe-support",
+          "enabled": true,
+          "event_types": [
+            "mentoring_generated"
+          ],
+          "type": "info",
+          "channels": [
+            "windows",
+            "inapp"
+          ],
+          "conditions": [
+            {
+              "field": "kind",
+              "operator": "eq",
+              "value": "reframe"
+            }
+          ],
+          "title": "SisFlow — сменим подход",
+          "body": "{{.message}}"
+        },
+        {
+          "id": "learning-course-completed",
+          "enabled": true,
+          "event_types": [
+            "course_completed"
+          ],
+          "type": "info",
+          "channels": [
+            "windows",
+            "inapp"
+          ],
+          "title": "SisFlow — курс завершён",
+          "body": "Поздравляю! Учебный курс {{.courseId}} завершён."
+        }
+      ]
     }
-  ]
-}
+  },
+  "admin_docs": {
+    "groups": [
+      {
+        "id": "specs",
+        "title": "Спецификации курсов",
+        "order": 1
+      },
+      {
+        "id": "templates",
+        "title": "Шаблоны",
+        "order": 2
+      },
+      {
+        "id": "system",
+        "title": "Системные",
+        "order": 3
+      },
+      {
+        "id": "docs",
+        "title": "Документы",
+        "order": 4
+      }
+    ],
+    "folders": [
+      {
+        "path": "learning/specs",
+        "group": "specs"
+      },
+      {
+        "path": "learning/templates",
+        "group": "templates"
+      },
+      {
+        "path": "learning/docs",
+        "group": "docs"
+      }
+    ],
+    "files": [
+      {
+        "path": "learning/specs/construction.json",
+        "title": "Курс «Конструкция»",
+        "description": "Спецификация для курса про вырез, рукав, талию и подол. Собирается в womens-fashion-construction.",
+        "group": "specs"
+      },
+      {
+        "path": "learning/templates/course-template.json",
+        "title": "Шаблон экранов",
+        "description": "Общие экраны для всех курсов: welcome, topic, exercise, summary.",
+        "group": "templates"
+      },
+      {
+        "path": "learning/glossary.json",
+        "title": "Словарь терминов",
+        "description": "Термины для страницы /glossary: категории, определения, синонимы.",
+        "group": "system"
+      },
+      {
+        "path": "learning/concept-index.json",
+        "title": "Индекс фото",
+        "description": "Индекс концептов из корпуса фотографий. Генерируется tools/build-concept-index.mjs. Используется при сборке курсов.",
+        "group": "system"
+      },
+      {
+        "path": "learning/courses.index.json",
+        "title": "Список курсов",
+        "description": "Активные курсы, попадающие в каталог.",
+        "group": "system"
+      }
+    ]
+  }
 }
