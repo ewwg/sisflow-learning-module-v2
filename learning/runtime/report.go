@@ -23,6 +23,7 @@ type LearningReport struct {
 	ComponentTelemetry          []LearningReportEvent `json:"componentTelemetry"`
 	ExerciseAttemptCorrelations []map[string]any      `json:"exerciseAttemptCorrelations"`
 	TaskLifecycle               []map[string]any      `json:"taskLifecycle"`
+	TelemetryIntegrity          map[string]any        `json:"telemetryIntegrity,omitempty"`
 	PhotoChoiceAttempts         []map[string]any      `json:"photoChoiceAttempts"`
 	ExerciseMetrics             map[string]any        `json:"exerciseMetrics"`
 	BehaviorAdaptations         []map[string]any      `json:"behaviorAdaptations"`

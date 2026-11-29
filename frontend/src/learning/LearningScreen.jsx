@@ -568,6 +568,34 @@ function LearningReportPanel({ courseId }) {
                         <span>Событий упражнений: <strong>{report.summary.componentEvents ?? 0}</strong></span>
                         <span>Замеров попыток PhotoSingleChoice: <strong>{report.summary.photoChoiceAttempts ?? 0}</strong></span>
                     </div>
+                    {report.telemetryIntegrity && (
+                        <section className="learning-report__integrity">
+                            <h3>Контроль качества телеметрии</h3>
+                            <div className="learning-report__integrity-summary">
+                                <span>Принято событий: <strong>{report.telemetryIntegrity.accepted_events ?? 0}</strong></span>
+                                <span>Некорректных: <strong>{report.telemetryIntegrity.invalid_events ?? 0}</strong></span>
+                                <span>Конфликтов: <strong>{report.telemetryIntegrity.conflicting_events ?? 0}</strong></span>
+                                <span>Дубликатов: <strong>{report.telemetryIntegrity.duplicate_events ?? 0}</strong></span>
+                            </div>
+                            {report.telemetryIntegrity.by_reason && Object.keys(report.telemetryIntegrity.by_reason).length > 0 && (
+                                <ul>{Object.entries(report.telemetryIntegrity.by_reason).map(([reason, count]) => <li key={reason}>{reason}: <strong>{count}</strong></li>)}</ul>
+                            )}
+                            {report.telemetryIntegrity.exercise_visibility && (
+                                <div className="learning-report__visibility">
+                                    <h4>Активность во время упражнений</h4>
+                                    <div className="learning-report__integrity-summary">
+                                        <span>Переключений состояния: <strong>{report.telemetryIntegrity.exercise_visibility.transitions ?? 0}</strong></span>
+                                        <span>Завершённых видимых интервалов: <strong>{report.telemetryIntegrity.exercise_visibility.completed_visible_intervals ?? 0}</strong></span>
+                                        <span>Видимых событий: <strong>{report.telemetryIntegrity.exercise_visibility.visible_events ?? 0}</strong></span>
+                                        <span>Скрытых событий: <strong>{report.telemetryIntegrity.exercise_visibility.hidden_events ?? 0}</strong></span>
+                                        <span>Активное время: <strong>{Math.round((report.telemetryIntegrity.exercise_visibility.completed_active_time_ms ?? 0) / 1000)} сек.</strong></span>
+                                        <span>Некорректных событий видимости: <strong>{report.telemetryIntegrity.exercise_visibility.invalid_events ?? 0}</strong></span>
+                                    </div>
+                                    <p>Активное время считается только по закрытым интервалам «вкладка видима → вкладка скрыта»; незавершённый интервал не добавляется.</p>
+                                </div>
+                            )}
+                        </section>
+                    )}
                     {report.diagnostics?.length > 0 && (
                         <div className="learning-report__diagnostics">
                             <strong>Замечания системы</strong>

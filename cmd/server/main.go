@@ -853,6 +853,18 @@ func (a *learningApp) handleLearning(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		}
+		if a.db != nil {
+			integrity, integrityErr := loadTelemetryIntegrityReport(r.Context(), a.db, sessionID, courseID)
+			if integrityErr != nil {
+				log.Printf("load telemetry integrity report session=%q course=%q: %v", sessionID, courseID, integrityErr)
+				report.Diagnostics = append(report.Diagnostics, learningruntime.ReportDiagnostic{
+					Code: "telemetry_integrity_unavailable", Severity: "warning",
+					Message: "Не удалось загрузить диагностику целостности телеметрии для этого курса.",
+				})
+			} else {
+				report.TelemetryIntegrity = integrity
+			}
+		}
 		w.Header().Set("Content-Type", "application/json")
 		if err := json.NewEncoder(w).Encode(report); err != nil {
 			log.Printf("encode learning report: %v", err)
