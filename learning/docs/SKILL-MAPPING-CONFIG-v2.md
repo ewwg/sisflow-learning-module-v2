@@ -36,4 +36,4 @@ Supported `aggregation` values:
 
 ## Current example
 
-The first Concept `skirt_silhouette_identification` contributes to the existing Skill `silhouette_differentiation` (ID `188`). Its initial policy is `minimum`, matching the conservative behavior of the first vertical slice. This is only the initial content configuration; it is not a hard-coded rule for other Skills.
+The Concept `skirt_silhouette_identification` contributes to the existing Skill `silhouette_differentiation` (ID `188`). The dresses Concept `dress_recognition_and_description` contributes to the existing Skill `t1_4_platya` (ID `21`, Topic `1.4`). Both initial policies use `minimum`; this is content configuration, not a hard-coded rule for other Skills.

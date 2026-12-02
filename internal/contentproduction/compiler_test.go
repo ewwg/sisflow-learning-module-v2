@@ -2,6 +2,7 @@ package contentproduction
 
 import (
 	"encoding/json"
+	"os"
 	"testing"
 
 	"github.com/sisflow/learning-module/learning/coursegraph"
@@ -37,6 +38,38 @@ func TestCompileCanonicalSpecToRuntimeBundle(t *testing.T) {
 		t.Fatalf("exercise skip action was not compiled explicitly: %#v", content.Data["skip"])
 	}
 }
+func TestCompileDressesNewSpecPreservesLearningAndCanonicalBindings(t *testing.T) {
+	spec, err := Load("../../learning/specs/dresses-topic-1-4_NEW.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := spec.ValidateError(); err != nil {
+		t.Fatal(err)
+	}
+	templateBytes, err := os.ReadFile("../../learning/templates/course-template.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var template struct {
+		Screens map[string]json.RawMessage `json:"screens"`
+	}
+	if err := json.Unmarshal(templateBytes, &template); err != nil {
+		t.Fatal(err)
+	}
+	bundle, err := spec.Compile(template.Screens)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bundle.Course.ID != "dresses-topic-1-4_NEW" || len(bundle.Exercises) != 6 {
+		t.Fatalf("unexpected compiled course identity/exercise count: %s/%d", bundle.Course.ID, len(bundle.Exercises))
+	}
+	for id, exercise := range bundle.Exercises {
+		if exercise.Learning == nil || exercise.Learning.VariantID != id || exercise.SkillCode != "t1_4_platya" || exercise.ModuleCode != "clothing-types" || exercise.TopicCode != "1.4" {
+			t.Fatalf("compiled exercise %q lost learning/canonical metadata: %+v", id, exercise)
+		}
+	}
+}
+
 func TestCompileRejectsUnknownGraphArtifact(t *testing.T) {
 	s := fixture()
 	s.Assembly.Entry = "missing"

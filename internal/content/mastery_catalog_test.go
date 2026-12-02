@@ -57,6 +57,30 @@ func TestLoadMasteryConceptsRejectsDuplicateIDs(t *testing.T) {
 	}
 }
 
+func TestDressesCourseLearningBindingsResolveAgainstPublishedCatalog(t *testing.T) {
+	contentDir := "../../learning/content"
+	coursePath := "../../learning/courses/dresses-topic-1-4_NEW/config/default.json"
+	if err := ValidateLearningBindings(contentDir, coursePath); err != nil {
+		t.Fatalf("dresses course learning bindings are invalid: %v", err)
+	}
+	bundles, err := LoadAdaptiveBundles(contentDir)
+	if err != nil {
+		t.Fatalf("load adaptive content bundles: %v", err)
+	}
+	bundle, ok := bundles["dress_recognition_and_description"]
+	if !ok {
+		t.Fatal("dresses Concept is missing from adaptive content bundles")
+	}
+	if len(bundle.Concepts) != 1 || len(bundle.Concepts[0].Definition.Evidence) != 6 || len(bundle.Capabilities) != 6 || len(bundle.Variants) != 6 {
+		t.Fatalf("unexpected dresses adaptive bundle sizes: concepts=%d capabilities=%d variants=%d", len(bundle.Concepts), len(bundle.Capabilities), len(bundle.Variants))
+	}
+	for _, variant := range bundle.Variants {
+		if variant.TargetLevel == variant.Difficulty {
+			t.Fatalf("Variant %q violates the Content Contract: difficulty must differ from target_level", variant.ID)
+		}
+	}
+}
+
 func TestValidateLearningBindingsAcceptsMatchingPublishedVariant(t *testing.T) {
 	root := t.TempDir()
 	contentDir := filepath.Join(root, "content")

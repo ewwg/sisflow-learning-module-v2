@@ -11,6 +11,8 @@ import KbNoteScreen from "./kb/KbNoteScreen";
 import KbEditScreen from "./kb/KbEditScreen";
 import SettingsScreen from "./settings/SettingsScreen";
 import ProgressScreen from "./progress/ProgressScreen";
+import ProgressOverviewScreen from "./progress/ProgressOverviewScreen";
+import SkillMasteryScreen from "./progress/SkillMasteryScreen";
 import ActivityHistoryScreen from "./history/ActivityHistoryScreen";
 import LearningListScreen from "./learning-list/LearningListScreen";
 import CourseTransitionGraph from "./course-graph/CourseTransitionGraph";
@@ -51,6 +53,8 @@ function App() {
                         <Route path="/course-graph" element={<CourseTransitionGraph />} />
                         <Route path="/lessons" element={<LessonsScreen />} />
                         <Route path="/progress" element={<ProgressScreen />} />
+                        <Route path="/dashboards/skill-mastery" element={<SkillMasteryScreen />} />
+                        <Route path="/dashboards/activity" element={<ProgressOverviewScreen />} />
                         <Route path="/history" element={<ActivityHistoryScreen />} />
                         <Route path="/practice" element={<Practice />} />
                         <Route path="/settings" element={<SettingsScreen />} />

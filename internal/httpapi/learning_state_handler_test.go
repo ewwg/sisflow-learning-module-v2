@@ -215,6 +215,55 @@ func TestLearningStateHandlerProjectsSkillLevelFromConceptState(t *testing.T) {
 	}
 }
 
+func TestLearningStateHandlerProjectsHistoricalSkillTimeline(t *testing.T) {
+	levels := make([]mastery.EvidenceLevelDefinition, mastery.MaxLevel)
+	for i := range levels {
+		levels[i] = mastery.EvidenceLevelDefinition{Level: i + 1, Title: fmt.Sprintf("Level %d", i+1), Description: "description"}
+	}
+	concept := mastery.Concept{ID: "c1", Title: "Concept", Definition: mastery.ConceptDefinition{
+		Version: "1.0.0", Description: "definition",
+		Evidence:         []mastery.EvidenceDefinition{{ID: "e1", Title: "Evidence", Description: "description", Levels: levels, Sufficiency: mastery.SufficiencyPolicy{Window: 1, MinSuccesses: 1}}},
+		RequiredEvidence: []mastery.RequiredEvidence{{EvidenceID: "e1", RequiredLevel: 1}}, SuitableMechanics: []string{"m1"},
+	}}
+	occurredAt := time.Date(2026, 12, 2, 14, 20, 0, 0, time.UTC)
+	payload := json.RawMessage(`{"observation":{"id":"obs-1","concept_id":"c1","evidence_id":"e1","variant_id":"v1","attempt_id":"a1","target_level":1,"observed_level":1,"success":true,"created_at":"2026-12-02T14:20:00Z"}}`)
+	repo := &learningStateRepoStub{history: []learningstore.HistoryRecord{{
+		HistoryEvent: learningstore.HistoryEvent{EventID: "evt-1", EventType: mastery.HistoryEvidenceObservationRecorded, OccurredAt: occurredAt, ConceptID: "c1", EvidenceID: "e1", Payload: payload},
+		Sequence:     1,
+	}}}
+	h := &LearningStateHandler{
+		Repository: repo, Concepts: map[string]mastery.Concept{"c1": concept},
+		SkillMappings:  []skilllevel.Mapping{{ConceptID: "c1", SkillID: "21", SkillCode: "dress_skill", Role: "primary", Weight: 1, Required: true}},
+		SkillPolicies:  []skilllevel.SkillPolicy{{SkillID: "21", SkillCode: "dress_skill", Version: "1.0.0", Aggregation: skilllevel.AggregateMinimum}},
+		MappingVersion: "2.1.0",
+	}
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/learning-state/skills/timeline", nil)
+	req.Header.Set("X-Session-Id", "activity-1")
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d, body=%s", w.Code, w.Body.String())
+	}
+	var response struct {
+		Timeline []struct {
+			Sequence int64                   `json:"sequence"`
+			Skills   []skilllevel.SkillState `json:"skills"`
+		} `json:"timeline"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &response); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if len(response.Timeline) != 1 || response.Timeline[0].Sequence != 1 {
+		t.Fatalf("timeline = %#v, want one point at sequence 1", response.Timeline)
+	}
+	if len(response.Timeline[0].Skills) != 1 || response.Timeline[0].Skills[0].Level != 1 {
+		t.Fatalf("historical skills = %#v, want dress_skill level 1", response.Timeline[0].Skills)
+	}
+	if repo.lastSession != "activity-1" {
+		t.Fatalf("repository session = %q", repo.lastSession)
+	}
+}
+
 func TestLearningStateHandlerReturnsNotAssessedForMissingConceptState(t *testing.T) {
 	h := &LearningStateHandler{Repository: &learningStateRepoStub{}, SkillMappings: []skilllevel.Mapping{{
 		ConceptID: "skirt_silhouette_identification", SkillID: "188", SkillCode: "silhouette_differentiation", Role: "primary", Weight: 1, Required: true,
@@ -295,7 +344,7 @@ func TestNextTaskRebuildsConceptStateFromHistoryBeforeSelection(t *testing.T) {
 					},
 					Sufficiency: mastery.SufficiencyPolicy{Window: 1, MinSuccesses: 1},
 				}},
-				RequiredEvidence: []mastery.RequiredEvidence{{EvidenceID: "e1", RequiredLevel: 1}},
+				RequiredEvidence:  []mastery.RequiredEvidence{{EvidenceID: "e1", RequiredLevel: 1}},
 				SuitableMechanics: []string{"m1"},
 			},
 		}},
@@ -326,9 +375,9 @@ func TestAdaptiveCycleProjectsLevel1AndLaunchesLevel2Variant(t *testing.T) {
 		t.Fatalf("load real adaptive content bundles: %v", err)
 	}
 	const conceptID = "skirt_silhouette_identification"
-if _, ok := bundles[conceptID]; !ok {
-    t.Fatalf("adaptive bundle %q is missing", conceptID)
-}
+	if _, ok := bundles[conceptID]; !ok {
+		t.Fatalf("adaptive bundle %q is missing", conceptID)
+	}
 
 	baseRepo := &learningStateRepoStub{}
 	repo := &projectingLearningStateRepoStub{learningStateRepoStub: baseRepo}

@@ -60,6 +60,40 @@ func TestSkirtSilhouetteExercisesHaveExplicitLearningBindings(t *testing.T) {
 	}
 }
 
+func TestDressesCourseHasCanonicalSkillAndExplicitEvidenceBindings(t *testing.T) {
+	data, err := os.ReadFile("../courses/dresses-topic-1-4_NEW/config/default.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var bundle CourseBundle
+	if err := json.Unmarshal(data, &bundle); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{
+		"q-dress-category": "recognize_dress_as_garment",
+		"q-shirt-dress":    "identify_shirt_dress",
+		"q-lbd":            "identify_little_black_dress",
+		"q-sheath":         "identify_sheath_dress",
+		"q-wrap":           "identify_wrap_dress",
+		"q-slip":           "identify_slip_dress",
+	}
+	if len(bundle.Exercises) != len(want) {
+		t.Fatalf("dresses course has %d exercises, want %d", len(bundle.Exercises), len(want))
+	}
+	for exerciseID, evidenceID := range want {
+		exercise, ok := bundle.Exercises[exerciseID]
+		if !ok {
+			t.Fatalf("exercise %q missing", exerciseID)
+		}
+		if exercise.Learning == nil || exercise.Learning.ConceptID != "dress_recognition_and_description" || exercise.Learning.EvidenceID != evidenceID || exercise.Learning.VariantID != exerciseID || exercise.Learning.TargetLevel != 1 || exercise.Learning.MechanicID != "single_choice" || exercise.Learning.EvaluationMode != "backend" {
+			t.Fatalf("unexpected learning binding for %s: %+v", exerciseID, exercise.Learning)
+		}
+		if exercise.SkillCode != "t1_4_platya" || exercise.ModuleCode != "clothing-types" || exercise.TopicCode != "1.4" {
+			t.Fatalf("unexpected canonical curriculum mapping for %s: skill=%q module=%q topic=%q", exerciseID, exercise.SkillCode, exercise.ModuleCode, exercise.TopicCode)
+		}
+	}
+}
+
 func TestReviewGradeForEvaluationUsesOnlyObjectiveOutcome(t *testing.T) {
 	cases := []struct {
 		name       string

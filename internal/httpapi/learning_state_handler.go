@@ -56,6 +56,7 @@ type LearningStateHandler struct {
 	SkillPolicies  []skilllevel.SkillPolicy
 	MappingVersion string
 	ContentBundles map[string]rotation.ContentBundle
+	Concepts       map[string]mastery.Concept
 }
 
 func (h *LearningStateHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -90,6 +91,8 @@ func (h *LearningStateHandler) ServeHTTP(w http.ResponseWriter, r *http.Request)
 		h.handleHistory(w, r, sessionID)
 	case len(parts) == 1 && parts[0] == "skills":
 		h.handleSkills(w, r, sessionID)
+	case len(parts) == 2 && parts[0] == "skills" && parts[1] == "timeline":
+		h.handleSkillTimeline(w, r, sessionID)
 	default:
 		http.NotFound(w, r)
 	}
@@ -385,6 +388,161 @@ func (h *LearningStateHandler) handleSkills(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	writeLearningJSON(w, http.StatusOK, map[string]any{"skills": projected})
+}
+
+// skillTimelinePoint is a server-projected snapshot after one immutable
+// Evidence event. Levels are calculated by replaying the canonical Mastery
+// rules and applying the configured Concept-to-Skill policies.
+type skillTimelinePoint struct {
+	Sequence   int64                   `json:"sequence"`
+	OccurredAt time.Time               `json:"occurred_at"`
+	EventType  string                  `json:"event_type"`
+	Skills     []skilllevel.SkillState `json:"skills"`
+}
+
+func (h *LearningStateHandler) handleSkillTimeline(w http.ResponseWriter, r *http.Request, sessionID string) {
+	if r.Method != http.MethodGet {
+		w.Header().Set("Allow", http.MethodGet)
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if len(h.SkillMappings) == 0 || len(h.SkillPolicies) == 0 || len(h.Concepts) == 0 {
+		http.Error(w, "Skill mappings, policies, and Mastery Concepts are required", http.StatusServiceUnavailable)
+		return
+	}
+
+	const pageSize = 500
+	after := int64(0)
+	all := make([]learningstore.HistoryRecord, 0)
+	for {
+		page, err := h.Repository.ListHistory(r.Context(), sessionID, after, pageSize)
+		if err != nil {
+			writeLearningStoreError(w, err, "load learning history for Skill timeline")
+			return
+		}
+		if len(page) == 0 {
+			break
+		}
+		all = append(all, page...)
+		last := page[len(page)-1].Sequence
+		if last <= after {
+			http.Error(w, "learning history sequence did not advance", http.StatusInternalServerError)
+			return
+		}
+		after = last
+		if len(page) < pageSize {
+			break
+		}
+	}
+
+	mappedConcepts := make(map[string]bool)
+	for _, mapping := range h.SkillMappings {
+		mappedConcepts[mapping.ConceptID] = true
+	}
+	states := make(map[string]mastery.ConceptState)
+	points := make([]skillTimelinePoint, 0)
+	seenEventIDs := make(map[string]bool)
+	seenObservationIDs := make(map[string]bool)
+	var previousSequence int64
+	for _, record := range all {
+		if record.Sequence <= previousSequence {
+			http.Error(w, "learning history sequence is not strictly increasing", http.StatusInternalServerError)
+			return
+		}
+		previousSequence = record.Sequence
+		if record.EventType != mastery.HistoryEvidenceObservationRecorded && record.EventType != mastery.HistoryEvidenceReopened {
+			continue
+		}
+		if strings.TrimSpace(record.EventID) == "" || seenEventIDs[record.EventID] || record.OccurredAt.IsZero() {
+			http.Error(w, "learning history contains an invalid or duplicate event", http.StatusInternalServerError)
+			return
+		}
+		seenEventIDs[record.EventID] = true
+		conceptID := record.ConceptID
+		if conceptID == "" && record.EventType == mastery.HistoryEvidenceObservationRecorded {
+			var payload struct {
+				Observation mastery.EvidenceObservation `json:"observation"`
+			}
+			if err := json.Unmarshal(record.Payload, &payload); err != nil {
+				http.Error(w, "invalid Evidence observation in learning history", http.StatusInternalServerError)
+				return
+			}
+			conceptID = payload.Observation.ConceptID
+		}
+		if !mappedConcepts[conceptID] {
+			continue
+		}
+		concept, ok := h.Concepts[conceptID]
+		if !ok {
+			http.Error(w, "Mastery Concept is missing for mapped Concept "+conceptID, http.StatusInternalServerError)
+			return
+		}
+		state, exists := states[conceptID]
+		var err error
+		if !exists {
+			state, err = mastery.CreateInitialConceptState(concept, record.OccurredAt.UTC().Format(time.RFC3339Nano))
+			if err != nil {
+				http.Error(w, "initialize historical Mastery state: "+err.Error(), http.StatusInternalServerError)
+				return
+			}
+		}
+		switch record.EventType {
+		case mastery.HistoryEvidenceObservationRecorded:
+			var payload struct {
+				Observation mastery.EvidenceObservation `json:"observation"`
+			}
+			if err := json.Unmarshal(record.Payload, &payload); err != nil {
+				http.Error(w, "invalid Evidence observation in learning history", http.StatusInternalServerError)
+				return
+			}
+			observation := payload.Observation
+			if strings.TrimSpace(observation.ID) == "" || seenObservationIDs[observation.ID] {
+				http.Error(w, "learning history contains an invalid or duplicate EvidenceObservation", http.StatusInternalServerError)
+				return
+			}
+			seenObservationIDs[observation.ID] = true
+			if observation.ConceptID != conceptID || (record.ConceptID != "" && record.ConceptID != conceptID) || (record.EvidenceID != "" && record.EvidenceID != observation.EvidenceID) {
+				http.Error(w, "Evidence observation belongs to another Concept or Evidence", http.StatusInternalServerError)
+				return
+			}
+			observationAt, observationTimeErr := time.Parse(time.RFC3339Nano, observation.CreatedAt)
+			if observationTimeErr != nil {
+				http.Error(w, "Evidence observation has an invalid created_at", http.StatusInternalServerError)
+				return
+			}
+			delta := observationAt.Sub(record.OccurredAt)
+			if delta < 0 {
+				delta = -delta
+			}
+			if delta >= time.Microsecond {
+				http.Error(w, "Evidence observation created_at does not match History occurred_at", http.StatusInternalServerError)
+				return
+			}
+			state, err = mastery.ApplyConceptEvidenceObservation(concept, state, observation, learningprojection.DefaultStabilityWindowSize)
+		case mastery.HistoryEvidenceReopened:
+			if record.ConceptID != conceptID || strings.TrimSpace(record.EvidenceID) == "" {
+				http.Error(w, "Evidence reopen event is missing its Concept or Evidence", http.StatusInternalServerError)
+				return
+			}
+			state, err = mastery.ReopenConceptEvidence(concept, state, record.EvidenceID, record.OccurredAt.UTC().Format(time.RFC3339Nano))
+		}
+		if err != nil {
+			http.Error(w, "replay Mastery history: "+err.Error(), http.StatusInternalServerError)
+			return
+		}
+		states[conceptID] = state
+		skills, err := skilllevel.ProjectConfigured(skilllevel.MappingFile{
+			Version: h.MappingVersion, Mappings: h.SkillMappings, Policies: h.SkillPolicies,
+		}, states)
+		if err != nil {
+			http.Error(w, "project historical SkillLevel: "+err.Error(), http.StatusInternalServerError)
+			return
+		}
+		points = append(points, skillTimelinePoint{
+			Sequence: record.Sequence, OccurredAt: record.OccurredAt.UTC(), EventType: record.EventType, Skills: skills,
+		})
+	}
+	writeLearningJSON(w, http.StatusOK, map[string]any{"timeline": points, "mapping_version": h.MappingVersion})
 }
 
 func (h *LearningStateHandler) handleConcept(w http.ResponseWriter, r *http.Request, sessionID, conceptID string) {

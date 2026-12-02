@@ -92,6 +92,34 @@ func TestProjectConfiguredRejectsMismatchedConceptState(t *testing.T) {
 	}
 }
 
+func TestDressesConceptProjectsToCanonicalSkill21(t *testing.T) {
+	file, err := os.Open("../skill-mappings.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	config, err := LoadMappings(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	states := map[string]mastery.ConceptState{
+		"dress_recognition_and_description": {ConceptID: "dress_recognition_and_description", Level: 1},
+	}
+	projected, err := ProjectConfigured(config, states)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, state := range projected {
+		if state.SkillID == "21" {
+			if state.SkillCode != "t1_4_platya" || state.Level != 1 || state.Status != "developing" || state.AssessedConcepts != 1 {
+				t.Fatalf("unexpected dresses Skill projection: %+v", state)
+			}
+			return
+		}
+	}
+	t.Fatal("canonical dresses Skill 21 was not projected")
+}
+
 func TestRepositorySkillMappingConfigIsValid(t *testing.T) {
 	file, err := os.Open("../skill-mappings.json")
 	if err != nil {
@@ -102,7 +130,16 @@ func TestRepositorySkillMappingConfigIsValid(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if config.Version != "2.0.0" {
+	if config.Version != "2.1.0" {
 		t.Fatalf("mapping version = %q", config.Version)
+	}
+	foundDress := false
+	for _, mapping := range config.Mappings {
+		if mapping.ConceptID == "dress_recognition_and_description" {
+			foundDress = mapping.SkillID == "21" && mapping.SkillCode == "t1_4_platya" && mapping.TopicID == "21" && mapping.TopicCode == "1.4"
+		}
+	}
+	if !foundDress {
+		t.Fatal("dresses Concept is not mapped to canonical Skill 21 / t1_4_platya and Topic 21 / 1.4")
 	}
 }

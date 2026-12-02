@@ -1167,7 +1167,18 @@
       "skill": "skill-dress-recognition",
       "operation": "recognize",
       "correctAnswer": "a",
-      "successMessage": "Верно: решение опирается на конструктивный или категориальный признак."
+      "successMessage": "Верно: решение опирается на конструктивный или категориальный признак.",
+      "skill_code": "t1_4_platya",
+      "module_code": "clothing-types",
+      "topic_code": "1.4",
+      "learning": {
+        "concept_id": "dress_recognition_and_description",
+        "evidence_id": "recognize_dress_as_garment",
+        "variant_id": "q-dress-category",
+        "target_level": 1,
+        "mechanic_id": "single_choice",
+        "evaluation_mode": "backend"
+      }
     },
     "q-lbd": {
       "id": "q-lbd",
@@ -1180,7 +1191,18 @@
       "skill": "skill-dress-recognition",
       "operation": "explain",
       "correctAnswer": "a",
-      "successMessage": "Верно: решение опирается на конструктивный или категориальный признак."
+      "successMessage": "Верно: решение опирается на конструктивный или категориальный признак.",
+      "skill_code": "t1_4_platya",
+      "module_code": "clothing-types",
+      "topic_code": "1.4",
+      "learning": {
+        "concept_id": "dress_recognition_and_description",
+        "evidence_id": "identify_little_black_dress",
+        "variant_id": "q-lbd",
+        "target_level": 1,
+        "mechanic_id": "single_choice",
+        "evaluation_mode": "backend"
+      }
     },
     "q-sheath": {
       "id": "q-sheath",
@@ -1193,7 +1215,18 @@
       "skill": "skill-dress-recognition",
       "operation": "differentiate",
       "correctAnswer": "a",
-      "successMessage": "Верно: решение опирается на конструктивный или категориальный признак."
+      "successMessage": "Верно: решение опирается на конструктивный или категориальный признак.",
+      "skill_code": "t1_4_platya",
+      "module_code": "clothing-types",
+      "topic_code": "1.4",
+      "learning": {
+        "concept_id": "dress_recognition_and_description",
+        "evidence_id": "identify_sheath_dress",
+        "variant_id": "q-sheath",
+        "target_level": 1,
+        "mechanic_id": "single_choice",
+        "evaluation_mode": "backend"
+      }
     },
     "q-shirt-dress": {
       "id": "q-shirt-dress",
@@ -1206,7 +1239,18 @@
       "skill": "skill-dress-recognition",
       "operation": "identify_features",
       "correctAnswer": "a",
-      "successMessage": "Верно: решение опирается на конструктивный или категориальный признак."
+      "successMessage": "Верно: решение опирается на конструктивный или категориальный признак.",
+      "skill_code": "t1_4_platya",
+      "module_code": "clothing-types",
+      "topic_code": "1.4",
+      "learning": {
+        "concept_id": "dress_recognition_and_description",
+        "evidence_id": "identify_shirt_dress",
+        "variant_id": "q-shirt-dress",
+        "target_level": 1,
+        "mechanic_id": "single_choice",
+        "evaluation_mode": "backend"
+      }
     },
     "q-slip": {
       "id": "q-slip",
@@ -1219,7 +1263,18 @@
       "skill": "skill-dress-recognition",
       "operation": "classify",
       "correctAnswer": "a",
-      "successMessage": "Верно: решение опирается на конструктивный или категориальный признак."
+      "successMessage": "Верно: решение опирается на конструктивный или категориальный признак.",
+      "skill_code": "t1_4_platya",
+      "module_code": "clothing-types",
+      "topic_code": "1.4",
+      "learning": {
+        "concept_id": "dress_recognition_and_description",
+        "evidence_id": "identify_slip_dress",
+        "variant_id": "q-slip",
+        "target_level": 1,
+        "mechanic_id": "single_choice",
+        "evaluation_mode": "backend"
+      }
     },
     "q-wrap": {
       "id": "q-wrap",
@@ -1232,7 +1287,18 @@
       "skill": "skill-dress-recognition",
       "operation": "identify_features",
       "correctAnswer": "a",
-      "successMessage": "Верно: решение опирается на конструктивный или категориальный признак."
+      "successMessage": "Верно: решение опирается на конструктивный или категориальный признак.",
+      "skill_code": "t1_4_platya",
+      "module_code": "clothing-types",
+      "topic_code": "1.4",
+      "learning": {
+        "concept_id": "dress_recognition_and_description",
+        "evidence_id": "identify_wrap_dress",
+        "variant_id": "q-wrap",
+        "target_level": 1,
+        "mechanic_id": "single_choice",
+        "evaluation_mode": "backend"
+      }
     }
   },
   "photo_slots": {

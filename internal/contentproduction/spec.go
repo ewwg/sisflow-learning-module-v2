@@ -122,21 +122,32 @@ type Material struct {
 	ExpectedResponse  string   `json:"expected_response,omitempty"`
 }
 type Exercise struct {
-	ID               string          `json:"id"`
-	Topic            string          `json:"topic,omitempty"`
-	Context          string          `json:"educational_context"`
-	Skill            string          `json:"skill"`
-	Operation        string          `json:"operation"`
-	InteractionType  string          `json:"interaction_type"`
-	Prompt           string          `json:"prompt"`
-	MediaRefs        []string        `json:"media_refs,omitempty"`
-	InteractionData  map[string]any  `json:"interaction_data,omitempty"`
-	Options          []Option        `json:"options,omitempty"`
-	AnswerKey        map[string]any  `json:"answer_key"`
-	RequiredEvidence []string        `json:"required_evidence"`
-	Feedback         Feedback        `json:"feedback"`
-	Quality          ExerciseQuality `json:"quality,omitempty"`
+	ID               string           `json:"id"`
+	Learning         *LearningBinding `json:"learning,omitempty"`
+	Topic            string           `json:"topic,omitempty"`
+	Context          string           `json:"educational_context"`
+	Skill            string           `json:"skill"`
+	Operation        string           `json:"operation"`
+	InteractionType  string           `json:"interaction_type"`
+	Prompt           string           `json:"prompt"`
+	MediaRefs        []string         `json:"media_refs,omitempty"`
+	InteractionData  map[string]any   `json:"interaction_data,omitempty"`
+	Options          []Option         `json:"options,omitempty"`
+	AnswerKey        map[string]any   `json:"answer_key"`
+	RequiredEvidence []string         `json:"required_evidence"`
+	Feedback         Feedback         `json:"feedback"`
+	Quality          ExerciseQuality  `json:"quality,omitempty"`
 }
+
+type LearningBinding struct {
+	ConceptID      string `json:"concept_id"`
+	EvidenceID     string `json:"evidence_id"`
+	VariantID      string `json:"variant_id"`
+	TargetLevel    int    `json:"target_level"`
+	MechanicID     string `json:"mechanic_id"`
+	EvaluationMode string `json:"evaluation_mode"`
+}
+
 type ExerciseQuality struct {
 	Difficulty           string            `json:"difficulty,omitempty"`
 	VariantGroup         string            `json:"variant_group,omitempty"`
@@ -508,6 +519,15 @@ func (s Spec) Validate() []string {
 		}
 		if !nonblank(x.Prompt) || len(x.AnswerKey) == 0 || len(x.RequiredEvidence) == 0 {
 			e = append(e, p+": prompt, answer_key and required_evidence required")
+		}
+		if x.Learning != nil {
+			b := x.Learning
+			if !nonblank(b.ConceptID) || !nonblank(b.EvidenceID) || !nonblank(b.VariantID) || b.TargetLevel < 1 || b.TargetLevel > 5 || !nonblank(b.MechanicID) {
+				e = append(e, p+".learning: concept_id, evidence_id, variant_id, target_level (1..5), and mechanic_id are required")
+			}
+			if b.EvaluationMode != "backend" && b.EvaluationMode != "client" && b.EvaluationMode != "hybrid" {
+				e = append(e, p+".learning: evaluation_mode must be backend, client, or hybrid")
+			}
 		}
 		if x.InteractionType == "single_choice" || x.InteractionType == "image_choice" || x.InteractionType == "multi_choice" {
 			opts := set()

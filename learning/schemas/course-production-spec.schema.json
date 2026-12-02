@@ -294,7 +294,7 @@
   "$defs": {
     "id": {
       "type": "string",
-      "pattern": "^[a-z0-9][a-z0-9._-]*$"
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$"
     },
     "strings": {
       "type": "array",
@@ -334,7 +334,10 @@
               "id": {
                 "$ref": "#/$defs/id"
               },
-              "canonical_code": { "type": "string", "minLength": 1 },
+              "canonical_code": {
+                "type": "string",
+                "minLength": 1
+              },
               "title": {
                 "type": "string"
               },
@@ -373,7 +376,10 @@
         "id": {
           "$ref": "#/$defs/id"
         },
-        "canonical_code": { "type": "string", "minLength": 1 },
+        "canonical_code": {
+          "type": "string",
+          "minLength": 1
+        },
         "title": {
           "type": "string"
         },
@@ -396,7 +402,10 @@
               "id": {
                 "$ref": "#/$defs/id"
               },
-              "canonical_code": { "type": "string", "minLength": 1 },
+              "canonical_code": {
+                "type": "string",
+                "minLength": 1
+              },
               "title": {
                 "type": "string"
               },
@@ -586,7 +595,47 @@
         "id": {
           "$ref": "#/$defs/id"
         },
-        "topic": { "$ref": "#/$defs/id" },
+        "topic": {
+          "$ref": "#/$defs/id"
+        },
+        "learning": {
+          "type": "object",
+          "required": [
+            "concept_id",
+            "evidence_id",
+            "variant_id",
+            "target_level",
+            "mechanic_id",
+            "evaluation_mode"
+          ],
+          "properties": {
+            "concept_id": {
+              "$ref": "#/$defs/id"
+            },
+            "evidence_id": {
+              "$ref": "#/$defs/id"
+            },
+            "variant_id": {
+              "$ref": "#/$defs/id"
+            },
+            "target_level": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 5
+            },
+            "mechanic_id": {
+              "$ref": "#/$defs/id"
+            },
+            "evaluation_mode": {
+              "enum": [
+                "backend",
+                "client",
+                "hybrid"
+              ]
+            }
+          },
+          "additionalProperties": false
+        },
         "educational_context": {
           "$ref": "#/$defs/id"
         },

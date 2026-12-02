@@ -12,7 +12,7 @@ import { NavLink, Link, useLocation } from "react-router-dom";
 
 const NAV_ITEMS = [
     { to: "/lessons", label: "Lessons", icon: "book" },
-    { to: "/progress", label: "Progress", icon: "chart" },
+    { to: "/progress", label: "Analytics", icon: "chart" },
     { to: "/history", label: "Activity History", icon: "clock" },
     { to: "/practice", label: "Practice", icon: "edit", badge: "Hotspot" },
     { to: "/learning", label: "Learning Path", icon: "cap" },

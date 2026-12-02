@@ -307,7 +307,7 @@ func main() {
 		learningStateHandler := &httpapi.LearningStateHandler{
 			Repository: learningStateRepo, TaskLauncher: app, SkillMappings: mappings.Mappings,
 			SkillPolicies: mappings.Policies, MappingVersion: mappings.Version,
-			ContentBundles: adaptiveBundles,
+			ContentBundles: adaptiveBundles, Concepts: concepts,
 		}
 		mux.Handle("/api/v1/learning-state/", learningStateHandler)
 		log.Printf("Skill mappings: %d Concept-to-Skill links", len(mappings.Mappings))

@@ -43,6 +43,7 @@ type RuntimeContent struct {
 }
 type RuntimeExercise struct {
 	ID               string            `json:"id"`
+	Learning         *LearningBinding  `json:"learning,omitempty"`
 	SkillCode        string            `json:"skill_code,omitempty"`
 	ModuleCode       string            `json:"module_code,omitempty"`
 	TopicCode        string            `json:"topic_code,omitempty"`
@@ -233,7 +234,7 @@ func (s Spec) Compile(screens map[string]json.RawMessage) (RuntimeBundle, error)
 				binding = candidates[0]
 			}
 			ex := RuntimeExercise{
-				ID: e.ID, Version: s.Course.Version, Type: runtimeInteractionType(e.InteractionType),
+				ID: e.ID, Learning: e.Learning, Version: s.Course.Version, Type: runtimeInteractionType(e.InteractionType),
 				Skill: e.Skill, SkillCode: skillCodeByID[e.Skill], ModuleCode: binding.moduleCode,
 				TopicCode: binding.topicCode, ContextID: e.Context, RequiredEvidence: append([]string(nil), e.RequiredEvidence...),
 				Operation: e.Operation, SuccessMessage: e.Feedback.Correct,
