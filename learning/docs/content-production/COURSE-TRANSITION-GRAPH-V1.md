@@ -26,6 +26,20 @@ V1 conditions are intentionally closed:
 
 Arbitrary expressions, embedded code, and implicit conditions are not supported.
 
+## Runtime action semantics
+
+The runtime resolves these action IDs against the current unit node:
+
+- `submit`: requires the matching evaluation outcome (`correct`, `incorrect`, or `incomplete`).
+- `continue`: advances a non-exercise unit through an unconditional transition.
+- `complete_course`: explicit unconditional course completion.
+- `skip`: explicit learner-requested skip, resolved independently of submit outcomes.
+
+A graph-bearing course must declare a `skip` transition for every unit where skipping
+is allowed. The transition target is authored in the graph; runtime never infers a
+sequential target. A missing matching transition is a routing error, not course
+completion. A terminal node is the only graph-backed way to finish a course.
+
 ## Invariants
 
 The Go model in `learning/coursegraph` validates:

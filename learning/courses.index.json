@@ -48,6 +48,10 @@
       "path": "./learning/courses/dresses-topic-1-4/config",
       "active": true
     },
+        "dresses-topic-1-4_NEW": {
+      "path": "./learning/courses/dresses-topic-1-4_NEW/config",
+      "active": true
+    },
     "photo-single-choice-lab": {
       "path": "./learning/courses/photo-single-choice-lab/config",
       "active": true

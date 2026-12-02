@@ -173,12 +173,28 @@ func (p *ProgressEngine) DecideNext(unit CourseUnit, units []CourseUnit, current
 	return target, reason
 }
 
-// DecideNextWithGraph resolves navigation from the canonical Transition Graph.
+// ProgressRoute is an explicit result of resolving a canonical graph transition.
+// A terminal route is distinct from a missing route: the latter is an error,
+// never an implicit course completion.
+type ProgressRoute struct {
+	TargetUnitID string
+	Terminal     bool
+	Found        bool
+	Reason       string
+}
+
+// ResolveNextWithGraph resolves navigation from the canonical Transition Graph.
 // When a graph is present it is authoritative: no legacy or sequential fallback
 // is used if a matching transition is absent.
-func (p *ProgressEngine) DecideNextWithGraph(unit CourseUnit, units []CourseUnit, currentIndex int, ctx CourseActionContext, graph *coursegraph.Graph) (string, string) {
+func (p *ProgressEngine) ResolveNextWithGraph(unit CourseUnit, ctx CourseActionContext, graph *coursegraph.Graph) ProgressRoute {
+	record := func(route ProgressRoute) ProgressRoute {
+		if p != nil {
+			p.lastDecision = &ProgressDecision{FromUnitID: unit.ID, ToUnitID: route.TargetUnitID, Reason: route.Reason}
+		}
+		return route
+	}
 	if graph == nil {
-		return p.DecideNext(unit, units, currentIndex, ctx)
+		return record(ProgressRoute{Reason: "transition_graph:missing"})
 	}
 	nodeByUnit := make(map[string]string, len(graph.Nodes))
 	nodes := make(map[string]coursegraph.Node, len(graph.Nodes))
@@ -189,8 +205,14 @@ func (p *ProgressEngine) DecideNextWithGraph(unit CourseUnit, units []CourseUnit
 		}
 	}
 	from := nodeByUnit[unit.ID]
+	if from == "" {
+		return record(ProgressRoute{Reason: "transition_graph:unit_not_in_graph:" + unit.ID})
+	}
 	actions := []string{"continue", "complete_course"}
-	if !ctx.ForceNext && (ctx.LastEvaluationCorrect != nil || ctx.ExerciseIncomplete) {
+	switch {
+	case ctx.Skipped:
+		actions = []string{"skip"}
+	case !ctx.ForceNext && (ctx.LastEvaluationCorrect != nil || ctx.ExerciseIncomplete):
 		actions = []string{"submit"}
 	}
 	var outcome coursegraph.EvaluationOutcome
@@ -217,21 +239,35 @@ func (p *ProgressEngine) DecideNextWithGraph(unit CourseUnit, units []CourseUnit
 			break
 		}
 	}
-	target, reason := "", "transition_graph:no_matching_transition:"+strings.Join(actions, ",")
-	if targetNode != "" {
-		if node, ok := nodes[targetNode]; ok && node.Kind == coursegraph.NodeKindUnit {
-			target = node.UnitRef
-		}
-		if node, ok := nodes[targetNode]; ok && node.Kind == coursegraph.NodeKindUnit {
-			reason = "transition_graph:" + selectedAction
-		} else if ok && node.Kind == coursegraph.NodeKindTerminal {
-			reason = "transition_graph:terminal:" + string(node.TerminalState)
-		}
+	if targetNode == "" {
+		return record(ProgressRoute{Reason: "transition_graph:no_matching_transition:" + strings.Join(actions, ",")})
 	}
+	node, ok := nodes[targetNode]
+	if !ok {
+		return record(ProgressRoute{Reason: "transition_graph:unknown_target:" + targetNode})
+	}
+	if node.Kind == coursegraph.NodeKindUnit {
+		return record(ProgressRoute{TargetUnitID: node.UnitRef, Found: true, Reason: "transition_graph:" + selectedAction})
+	}
+	if node.Kind == coursegraph.NodeKindTerminal {
+		return record(ProgressRoute{Terminal: true, Found: true, Reason: "transition_graph:terminal:" + string(node.TerminalState)})
+	}
+	return record(ProgressRoute{Reason: "transition_graph:invalid_target_kind:" + targetNode})
+}
+
+// DecideNextWithGraph is retained as a compatibility helper for callers that
+// only need a unit target and diagnostic reason. Runtime navigation uses
+// ResolveNextWithGraph so a terminal transition cannot be confused with a
+// missing transition.
+func (p *ProgressEngine) DecideNextWithGraph(unit CourseUnit, units []CourseUnit, currentIndex int, ctx CourseActionContext, graph *coursegraph.Graph) (string, string) {
+	if graph == nil {
+		return p.DecideNext(unit, units, currentIndex, ctx)
+	}
+	route := p.ResolveNextWithGraph(unit, ctx, graph)
 	if p != nil {
-		p.lastDecision = &ProgressDecision{FromUnitID: unit.ID, ToUnitID: target, Reason: reason}
+		p.lastDecision = &ProgressDecision{FromUnitID: unit.ID, ToUnitID: route.TargetUnitID, Reason: route.Reason}
 	}
-	return target, reason
+	return route.TargetUnitID, route.Reason
 }
 
 func (p *ProgressEngine) Snapshot(currentUnitID string, units []CourseUnit) ProgressSnapshot {

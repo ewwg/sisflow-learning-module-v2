@@ -221,3 +221,91 @@ func TestLegacySessionJournalRemainsReadable(t *testing.T) {
 		t.Fatalf("unexpected legacy actions: %s", got)
 	}
 }
+
+func TestDressesTopic14CTGSessionRestoresProgressAfterReload(t *testing.T) {
+	oldDir, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(filepath.Join("..", "..")); err != nil {
+		t.Fatalf("change to project root: %v", err)
+	}
+	defer os.Chdir(oldDir)
+
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatalf("load project config: %v", err)
+	}
+	const courseID = "dresses-topic-1-4_NEW"
+	const sessionID = "dresses-ctg-reload"
+	journalDir := t.TempDir()
+	app := &learningApp{
+		resources:  cfg.Store,
+		registry:   cfg.Registry,
+		materials:  learningruntime.NewMemoryMaterialRepository(nil),
+		policy:     learningruntime.DefaultPhotoPolicy(),
+		sessionDir: journalDir,
+	}
+
+	// Four lesson continuations, one failed answer/self-loop, then a correct
+	// answer and transition into the next exercise.
+	actions := []json.RawMessage{
+		json.RawMessage(`{"action":"next"}`),
+		json.RawMessage(`{"action":"next"}`),
+		json.RawMessage(`{"action":"next"}`),
+		json.RawMessage(`{"action":"next"}`),
+		json.RawMessage(`{"action":"submit","elementId":"task","answer":"b","serverAttemptId":"attempt-wrong"}`),
+		json.RawMessage(`{"action":"next"}`),
+		json.RawMessage(`{"action":"submit","elementId":"task","answer":"a","serverAttemptId":"attempt-correct"}`),
+		json.RawMessage(`{"action":"next"}`),
+	}
+	if err := app.saveJournal(sessionID, courseID, actions); err != nil {
+		t.Fatalf("save session journal: %v", err)
+	}
+
+	// A fresh app instance models a server restart. It has no in-memory Session.
+	restarted := &learningApp{
+		resources:  cfg.Store,
+		registry:   cfg.Registry,
+		materials:  learningruntime.NewMemoryMaterialRepository(nil),
+		policy:     learningruntime.DefaultPhotoPolicy(),
+		sessionDir: journalDir,
+	}
+	session, replayed, err := restarted.restoreSession(sessionID, courseID)
+	if err != nil {
+		t.Fatalf("restore session after restart: %v", err)
+	}
+	if len(replayed) != len(actions) {
+		t.Fatalf("replayed actions = %d, want %d", len(replayed), len(actions))
+	}
+	unit, err := session.Runtime.CurrentUnit()
+	if err != nil {
+		t.Fatalf("read restored current unit: %v", err)
+	}
+	if unit.ID != "q-shirt-dress" {
+		t.Fatalf("restored current unit = %q, want q-shirt-dress", unit.ID)
+	}
+	if got := len(session.Runtime.AttemptHistory); got != 2 {
+		t.Fatalf("restored attempt history = %d, want 2", got)
+	}
+	snapshot := session.Runtime.Progress.SnapshotWithFinished(unit.ID, session.Runtime.Course.Course.Units, false)
+	var category *learningruntime.UnitProgress
+	for i := range snapshot.Units {
+		if snapshot.Units[i].UnitID == "q-dress-category" {
+			category = &snapshot.Units[i]
+			break
+		}
+	}
+	if category == nil {
+		t.Fatal("restored progress for q-dress-category is missing")
+	}
+	if category.Attempts != 2 || category.Correct != 1 || category.Incorrect != 1 {
+		t.Fatalf("restored category evidence = attempts:%d correct:%d incorrect:%d, want 2/1/1", category.Attempts, category.Correct, category.Incorrect)
+	}
+	if category.Status != learningruntime.UnitCompleted {
+		t.Fatalf("restored category status = %q, want completed", category.Status)
+	}
+	if snapshot.Skipped != 0 {
+		t.Fatalf("restored skipped count = %d, want 0", snapshot.Skipped)
+	}
+}

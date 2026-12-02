@@ -201,6 +201,9 @@ func (s Spec) Compile(screens map[string]json.RawMessage) (RuntimeBundle, error)
 			}
 			u.Title = x.lesson.Title
 		} else if e, ok := exerciseByID[g.ID]; ok {
+			// Keep skip as a distinct learner action. The runtime transition graph
+			// decides where it leads; the client must not disguise it as "next".
+			data["skip"] = map[string]any{"label": "Пропустить задание", "action": "skip"}
 			data["title"] = map[string]any{"text": e.Prompt}
 			data["prompt"] = e.Prompt
 			opts := make([]map[string]any, 0, len(e.Options))

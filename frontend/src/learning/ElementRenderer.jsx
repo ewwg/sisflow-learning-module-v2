@@ -19,6 +19,7 @@ import {
 import TheoryTimeline from "./rich/TheoryTimeline";
 import ColorPaletteQuiz from "./rich/ColorPaletteQuiz";
 import FillintheBlank from "./rich/FillintheBlank";
+import { shouldShowLearningButton } from "./buttonVisibility";
 export default function ElementRenderer({
     elements = [],
     evaluation = null,
@@ -37,10 +38,9 @@ export default function ElementRenderer({
         else body.push(el);
     }
 
-    const visibleButtons = buttons.filter((el) => {
-        const data = el?.properties?.data;
-        return !(data && typeof data === "object" && data.requiresEvaluation && !evaluation);
-    });
+    const visibleButtons = buttons.filter((el) =>
+        shouldShowLearningButton(el?.properties?.data, evaluation)
+    );
 
     return (
         <>

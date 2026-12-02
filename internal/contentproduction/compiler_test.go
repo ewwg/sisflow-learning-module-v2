@@ -28,6 +28,14 @@ func TestCompileCanonicalSpecToRuntimeBundle(t *testing.T) {
 	if b.Exercises["ex1"].CorrectAnswer != "a" {
 		t.Fatalf("answer key not mapped: %+v", b.Exercises["ex1"])
 	}
+	content, ok := b.Contents["c-ex1"]
+	if !ok {
+		t.Fatal("compiled exercise content c-ex1 is missing")
+	}
+	skip, ok := content.Data["skip"].(map[string]any)
+	if !ok || skip["action"] != "skip" || skip["label"] != "Пропустить задание" {
+		t.Fatalf("exercise skip action was not compiled explicitly: %#v", content.Data["skip"])
+	}
 }
 func TestCompileRejectsUnknownGraphArtifact(t *testing.T) {
 	s := fixture()

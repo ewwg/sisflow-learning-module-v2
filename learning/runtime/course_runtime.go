@@ -12,6 +12,8 @@ type CourseActionContext struct {
 	ForceNext             bool
 	NextTarget            string
 	UseNextTarget         bool
+	FinishCourse          bool
+	Skipped               bool
 }
 
 type CourseRuntimeState string
@@ -215,9 +217,16 @@ func (r *CourseRuntime) moveNext(
 		return CourseRuntimeResult{}, err
 	}
 
-	target := r.pickNextTarget(unit, ctx)
+	if ctx.FinishCourse {
+		r.State = CourseStateFinished
+		return r.resultForUnit(unit, false), nil
+	}
 
+	target := r.pickNextTarget(unit, ctx)
 	if target == "" {
+		if ctx.UseNextTarget {
+			return CourseRuntimeResult{}, fmt.Errorf("course transition selected no unit and did not select a terminal state")
+		}
 		r.State = CourseStateFinished
 		return r.resultForUnit(unit, false), nil
 	}

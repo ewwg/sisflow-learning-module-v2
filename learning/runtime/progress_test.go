@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/sisflow/learning-module/learning/coursegraph"
@@ -103,11 +104,18 @@ func TestCourseRuntimeHonorsProgressEngineEndOfCourseDecision(t *testing.T) {
 		t.Fatalf("create course runtime: %v", err)
 	}
 	_, err = runtime.HandleAction(ActionNext, CourseActionContext{UseNextTarget: true, NextTarget: ""})
+	if err == nil {
+		t.Fatal("an empty graph-selected target without an explicit terminal decision must fail")
+	}
+	if runtime.IsFinished() {
+		t.Fatal("a missing target must not silently finish the course")
+	}
+	_, err = runtime.HandleAction(ActionNext, CourseActionContext{UseNextTarget: true, FinishCourse: true})
 	if err != nil {
-		t.Fatalf("advance to finished state: %v", err)
+		t.Fatalf("explicit terminal decision: %v", err)
 	}
 	if !runtime.IsFinished() {
-		t.Fatal("empty progress-engine target must finish the course, not use sequential fallback")
+		t.Fatal("explicit terminal decision must finish the course")
 	}
 }
 
@@ -220,5 +228,51 @@ func TestProgressEngineUsesCanonicalTransitionGraph(t *testing.T) {
 	target, reason = engine.DecideNextWithGraph(unit, []CourseUnit{unit, {ID: "remedial"}}, 0, CourseActionContext{LastEvaluationCorrect: &wrong}, graph)
 	if target != "remedial" || reason != "transition_graph:submit" {
 		t.Fatalf("incorrect route = %q (%q), want remedial", target, reason)
+	}
+}
+
+func TestProgressEngineGraphSkipUsesExplicitSkipTransition(t *testing.T) {
+	graph := &coursegraph.Graph{Version: 1, Entry: "exercise-node", Nodes: []coursegraph.Node{
+		{ID: "exercise-node", Kind: coursegraph.NodeKindUnit, UnitRef: "exercise"},
+		{ID: "next-node", Kind: coursegraph.NodeKindUnit, UnitRef: "next"},
+		{ID: "finished", Kind: coursegraph.NodeKindTerminal, TerminalState: coursegraph.TerminalStateFinished},
+	}, Transitions: []coursegraph.Transition{
+		{ID: "skip", From: "exercise-node", Action: "skip", Condition: coursegraph.Condition{Type: coursegraph.ConditionAlways}, To: "next-node"},
+		{ID: "incomplete-stays", From: "exercise-node", Action: "submit", Condition: coursegraph.Condition{Type: coursegraph.ConditionEvaluation, Outcome: coursegraph.OutcomeIncomplete}, To: "exercise-node"},
+		{ID: "next-finish", From: "next-node", Action: "continue", Condition: coursegraph.Condition{Type: coursegraph.ConditionAlways}, To: "finished"},
+	}}
+	engine := NewProgressEngine()
+	route := engine.ResolveNextWithGraph(CourseUnit{ID: "exercise", Type: "exercise"}, CourseActionContext{Skipped: true}, graph)
+	if !route.Found || route.Terminal || route.TargetUnitID != "next" || route.Reason != "transition_graph:skip" {
+		t.Fatalf("skip route = %+v, want explicit skip transition to next unit", route)
+	}
+}
+
+func TestProgressEngineGraphMissingTransitionIsNotTerminal(t *testing.T) {
+	graph := &coursegraph.Graph{Version: 1, Entry: "exercise-node", Nodes: []coursegraph.Node{
+		{ID: "exercise-node", Kind: coursegraph.NodeKindUnit, UnitRef: "exercise"},
+		{ID: "finished", Kind: coursegraph.NodeKindTerminal, TerminalState: coursegraph.TerminalStateFinished},
+	}, Transitions: []coursegraph.Transition{
+		{ID: "correct-only", From: "exercise-node", Action: "submit", Condition: coursegraph.Condition{Type: coursegraph.ConditionEvaluation, Outcome: coursegraph.OutcomeCorrect}, To: "finished"},
+	}}
+	engine := NewProgressEngine()
+	wrong := false
+	route := engine.ResolveNextWithGraph(CourseUnit{ID: "exercise", Type: "exercise"}, CourseActionContext{LastEvaluationCorrect: &wrong}, graph)
+	if route.Found || route.Terminal || route.TargetUnitID != "" || !strings.Contains(route.Reason, "no_matching_transition") {
+		t.Fatalf("missing route = %+v, want explicit unresolved route", route)
+	}
+}
+
+func TestProgressEngineGraphTerminalIsExplicit(t *testing.T) {
+	graph := &coursegraph.Graph{Version: 1, Entry: "lesson-node", Nodes: []coursegraph.Node{
+		{ID: "lesson-node", Kind: coursegraph.NodeKindUnit, UnitRef: "lesson"},
+		{ID: "finished", Kind: coursegraph.NodeKindTerminal, TerminalState: coursegraph.TerminalStateFinished},
+	}, Transitions: []coursegraph.Transition{
+		{ID: "finish", From: "lesson-node", Action: "continue", Condition: coursegraph.Condition{Type: coursegraph.ConditionAlways}, To: "finished"},
+	}}
+	engine := NewProgressEngine()
+	route := engine.ResolveNextWithGraph(CourseUnit{ID: "lesson"}, CourseActionContext{ForceNext: true}, graph)
+	if !route.Found || !route.Terminal || route.TargetUnitID != "" || route.Reason != "transition_graph:terminal:finished" {
+		t.Fatalf("terminal route = %+v, want explicit finished terminal", route)
 	}
 }

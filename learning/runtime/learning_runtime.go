@@ -475,17 +475,29 @@ func (r *LearningRuntime) handleSkip() (
 		r.Metrics.LogEvent("learner_action", "", map[string]any{"action": string(ActionSkip)})
 	}
 
-	if err := r.moveNextWithContext(CourseActionContext{
-		ForceNext: true,
-	}); err != nil {
+	if _, err := r.Course.CurrentUnit(); err != nil {
+		return ScreenRuntimeResult{}, err
+	}
+	ctx := CourseActionContext{Skipped: true}
+	if r.Course.Course.TransitionGraph == nil {
+		// Preserve legacy navigation for courses that have not migrated to CTG.
+		ctx.ForceNext = true
+	}
+	if err := r.moveNextWithContext(ctx); err != nil {
 		return ScreenRuntimeResult{}, err
 	}
 
 	r.LastActionInput = ActionInput{}
 	r.LastEvaluation = nil
 
+	state := ScreenStateActive
+	if r.State == LearningStateFinished {
+		state = ScreenStateFinished
+	} else if r.Screen != nil {
+		state = r.Screen.State
+	}
 	return ScreenRuntimeResult{
-		State:  r.Screen.State,
+		State:  state,
 		Action: ActionSkip,
 	}, nil
 }
@@ -619,6 +631,16 @@ func (r *LearningRuntime) handleFinishScreen() (
 func (r *LearningRuntime) handleCourseAction(
 	action ActionToken,
 ) (ScreenRuntimeResult, error) {
+	if action == ActionNext {
+		unit, err := r.Course.CurrentUnit()
+		if err != nil {
+			return ScreenRuntimeResult{}, err
+		}
+		if unit.Type == "exercise" && r.LastEvaluation == nil {
+			return ScreenRuntimeResult{}, fmt.Errorf("cannot continue from exercise %q before submitting an answer; use skip to skip it", unit.ID)
+		}
+	}
+
 	if r.Screen == nil {
 		return ScreenRuntimeResult{}, fmt.Errorf(
 			"current screen runtime is nil",
@@ -679,20 +701,32 @@ func (r *LearningRuntime) moveNextWithContext(
 ) error {
 	oldUnit, _ := r.Course.CurrentUnit()
 	if r.Progress != nil {
-		if oldUnit.Type == "exercise" && ctx.LastEvaluationCorrect == nil {
+		if oldUnit.Type == "exercise" && ctx.LastEvaluationCorrect == nil && !ctx.ExerciseIncomplete && !ctx.Skipped {
 			if correct, hasAnswer := r.Progress.LastAnswerCorrect(oldUnit.ID); hasAnswer {
 				ctx.LastEvaluationCorrect = &correct
 			} else {
 				ctx.ExerciseIncomplete = true
 			}
 		}
-		target, reason := r.Progress.DecideNextWithGraph(oldUnit, r.Course.Course.Units, r.Course.CurrentUnitIndex, ctx, r.Course.Course.TransitionGraph)
+		var target, reason string
+		if graph := r.Course.Course.TransitionGraph; graph != nil {
+			route := r.Progress.ResolveNextWithGraph(oldUnit, ctx, graph)
+			target, reason = route.TargetUnitID, route.Reason
+			if !route.Found {
+				return fmt.Errorf("course transition graph: %s", route.Reason)
+			}
+			ctx.FinishCourse = route.Terminal
+		} else {
+			target, reason = r.Progress.DecideNext(oldUnit, r.Course.Course.Units, r.Course.CurrentUnitIndex, ctx)
+			ctx.FinishCourse = target == ""
+		}
 		ctx.NextTarget = target
 		ctx.UseNextTarget = true
 		if r.Metrics != nil {
 			r.Metrics.LogEvent("route_decided", oldUnit.ID, map[string]any{
 				"fromUnitId": oldUnit.ID, "toUnitId": target, "reason": reason,
-				"lastAnswerCorrect": ctx.LastEvaluationCorrect, "forced": ctx.ForceNext,
+				"terminal": ctx.FinishCourse, "lastAnswerCorrect": ctx.LastEvaluationCorrect,
+				"forced": ctx.ForceNext, "skipped": ctx.Skipped,
 			})
 		}
 	}
@@ -705,9 +739,9 @@ func (r *LearningRuntime) moveNextWithContext(
 	}
 	if r.Progress != nil {
 		if oldUnit.Type == "exercise" {
-			r.Progress.CompleteExercise(oldUnit.ID, ctx.ForceNext)
+			r.Progress.CompleteExercise(oldUnit.ID, ctx.Skipped)
 		} else {
-			r.Progress.CompleteUnit(oldUnit.ID, ctx.ForceNext)
+			r.Progress.CompleteUnit(oldUnit.ID, ctx.Skipped)
 		}
 	}
 

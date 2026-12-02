@@ -121,6 +121,47 @@ func loadTelemetryIntegrityReport(ctx context.Context, db *sql.DB, sessionID, co
 		return nil, fmt.Errorf("iterate exercise visibility events: %w", err)
 	}
 	visibilityRows.Close()
+
+	// A task can finish while the browser remains visible. In that case there
+	// is no visible->hidden transition, but the visible interval is complete
+	// because the learner submitted the exercise. Use the first terminal
+	// submission event as the close point for such an open interval.
+	terminalRows, err := db.QueryContext(ctx, `SELECT payload, created_at FROM public.telemetry_events WHERE session_id=$1 AND payload->>'course_id'=$2 AND event_type IN ('exercise_response_submitted', 'photo_choice_response_submitted') ORDER BY created_at ASC`, sessionID, courseID)
+	if err != nil {
+		return nil, fmt.Errorf("read exercise completion events: %w", err)
+	}
+	terminalAt := map[string]time.Time{}
+	for terminalRows.Next() {
+		var raw json.RawMessage
+		var createdAt time.Time
+		if err := terminalRows.Scan(&raw, &createdAt); err != nil {
+			terminalRows.Close()
+			return nil, fmt.Errorf("scan exercise completion event: %w", err)
+		}
+		var payload map[string]any
+		if err := json.Unmarshal(raw, &payload); err != nil || payload == nil {
+			continue
+		}
+		task, _ := payload["task_instance_id"].(string)
+		if strings.TrimSpace(task) == "" {
+			continue
+		}
+		at := createdAt
+		if value, ok := payload["occurred_at"].(string); ok && strings.TrimSpace(value) != "" {
+			if parsed, parseErr := time.Parse(time.RFC3339Nano, value); parseErr == nil {
+				at = parsed
+			}
+		}
+		if previous, exists := terminalAt[task]; !exists || at.Before(previous) {
+			terminalAt[task] = at
+		}
+	}
+	if err := terminalRows.Err(); err != nil {
+		terminalRows.Close()
+		return nil, fmt.Errorf("iterate exercise completion events: %w", err)
+	}
+	terminalRows.Close()
+
 	sort.SliceStable(events, func(i, j int) bool { return events[i].at.Before(events[j].at) })
 	type statePoint struct {
 		state string
@@ -133,14 +174,32 @@ func loadTelemetryIntegrityReport(ctx context.Context, db *sql.DB, sessionID, co
 		previous, exists := last[event.task]
 		if exists && previous.state != event.state {
 			transitions++
-			if previous.state == "visible" && event.state == "hidden" {
-				intervals++
-				if event.at.After(previous.at) {
-					activeMS += event.at.Sub(previous.at).Milliseconds()
+			if previous.state == "visible" {
+				endAt := event.at
+				if terminal, ok := terminalAt[event.task]; ok && terminal.After(previous.at) && terminal.Before(endAt) {
+					endAt = terminal
+				}
+				if endAt.After(previous.at) {
+					intervals++
+					activeMS += endAt.Sub(previous.at).Milliseconds()
 				}
 			}
 		}
 		last[event.task] = statePoint{state: event.state, at: event.at}
+	}
+
+	// Close intervals that remain visible through the final event because the
+	// exercise was submitted while the document stayed visible.
+	for task, previous := range last {
+		if previous.state != "visible" {
+			continue
+		}
+		terminal, ok := terminalAt[task]
+		if !ok || !terminal.After(previous.at) {
+			continue
+		}
+		intervals++
+		activeMS += terminal.Sub(previous.at).Milliseconds()
 	}
 	out["exercise_visibility"] = map[string]any{
 		"transitions": transitions, "completed_visible_intervals": intervals,
