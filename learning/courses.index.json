@@ -75,6 +75,10 @@
     "womens-swimwear": {
       "path": "./learning/courses/womens-swimwear/config",
       "active": true
+    },
+    "linear-learning": {
+      "path": "./learning/courses/linear-learning/config",
+      "active": true
     }
   }
 }
