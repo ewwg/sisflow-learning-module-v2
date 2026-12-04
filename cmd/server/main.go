@@ -304,10 +304,29 @@ func main() {
 		if bundleErr != nil {
 			log.Fatalf("load adaptive learning content: %v", bundleErr)
 		}
+		// Use the canonical curriculum table for display names. Skill codes in
+		// the mapping file are stable identifiers, not user-facing labels.
+		skillCatalog := make(map[string]httpapi.SkillCatalogEntry)
+		for _, mapping := range mappings.Mappings {
+			if _, loaded := skillCatalog[mapping.SkillID]; loaded {
+				continue
+			}
+			var entry httpapi.SkillCatalogEntry
+			if err := db.QueryRowContext(context.Background(), `
+				SELECT name, COALESCE(description, '')
+				FROM public.skills WHERE id::text = $1`, mapping.SkillID,
+			).Scan(&entry.Title, &entry.Description); err != nil {
+				if err != sql.ErrNoRows {
+					log.Printf("load canonical Skill %s for mastery display: %v", mapping.SkillID, err)
+				}
+				continue
+			}
+			skillCatalog[mapping.SkillID] = entry
+		}
 		learningStateHandler := &httpapi.LearningStateHandler{
 			Repository: learningStateRepo, TaskLauncher: app, SkillMappings: mappings.Mappings,
 			SkillPolicies: mappings.Policies, MappingVersion: mappings.Version,
-			ContentBundles: adaptiveBundles, Concepts: concepts,
+			ContentBundles: adaptiveBundles, Concepts: concepts, SkillCatalog: skillCatalog,
 		}
 		mux.Handle("/api/v1/learning-state/", learningStateHandler)
 		log.Printf("Skill mappings: %d Concept-to-Skill links", len(mappings.Mappings))

@@ -120,6 +120,12 @@ func (h *ProgressOverviewHandler) Handle(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	result["skill_map"] = skillMap
+	skillCatalog, catalogErr := loadCanonicalSkillCatalog(h.DB, skillMap)
+	if catalogErr != nil {
+		http.Error(w, "load canonical skill catalogue: "+catalogErr.Error(), http.StatusInternalServerError)
+		return
+	}
+	result["skill_catalog"] = skillCatalog
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	_ = json.NewEncoder(w).Encode(result)
 }

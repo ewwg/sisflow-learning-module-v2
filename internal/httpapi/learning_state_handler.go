@@ -49,6 +49,17 @@ type TaskRuntimeLauncher interface {
 	LaunchTask(ctx context.Context, sessionID, courseID, exerciseID, taskInstanceID string) (json.RawMessage, error)
 }
 
+type SkillCatalogEntry struct {
+	Title       string `json:"title"`
+	Description string `json:"description,omitempty"`
+}
+
+type skillStateResponse struct {
+	skilllevel.SkillState
+	Title       string `json:"title,omitempty"`
+	Description string `json:"description,omitempty"`
+}
+
 type LearningStateHandler struct {
 	Repository     LearningStateRepository
 	TaskLauncher   TaskRuntimeLauncher
@@ -57,6 +68,7 @@ type LearningStateHandler struct {
 	MappingVersion string
 	ContentBundles map[string]rotation.ContentBundle
 	Concepts       map[string]mastery.Concept
+	SkillCatalog   map[string]SkillCatalogEntry
 }
 
 func (h *LearningStateHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -387,7 +399,14 @@ func (h *LearningStateHandler) handleSkills(w http.ResponseWriter, r *http.Reque
 		http.Error(w, "project SkillLevel", http.StatusInternalServerError)
 		return
 	}
-	writeLearningJSON(w, http.StatusOK, map[string]any{"skills": projected})
+	response := make([]skillStateResponse, 0, len(projected))
+	for _, state := range projected {
+		entry := h.SkillCatalog[state.SkillID]
+		response = append(response, skillStateResponse{
+			SkillState: state, Title: entry.Title, Description: entry.Description,
+		})
+	}
+	writeLearningJSON(w, http.StatusOK, map[string]any{"skills": response})
 }
 
 // skillTimelinePoint is a server-projected snapshot after one immutable
@@ -551,16 +570,27 @@ func (h *LearningStateHandler) handleConcept(w http.ResponseWriter, r *http.Requ
 		http.Error(w, "ConceptState is a derived projection and cannot be written through the API", http.StatusMethodNotAllowed)
 		return
 	}
+	concept, hasDefinition := h.Concepts[conceptID]
 	state, err := h.Repository.GetConceptState(r.Context(), sessionID, conceptID)
 	if errors.Is(err, learningstore.ErrNotFound) {
-		http.NotFound(w, r)
-		return
-	}
-	if err != nil {
+		if !hasDefinition {
+			http.NotFound(w, r)
+			return
+		}
+		state = json.RawMessage("null")
+	} else if err != nil {
 		writeLearningStoreError(w, err, "load ConceptState")
 		return
 	}
-	writeLearningJSON(w, http.StatusOK, map[string]any{"concept_id": conceptID, "state": state})
+	var title any
+	var definition any
+	if hasDefinition {
+		title = concept.Title
+		definition = concept.Definition
+	}
+	writeLearningJSON(w, http.StatusOK, map[string]any{
+		"concept_id": conceptID, "title": title, "definition": definition, "state": state,
+	})
 }
 
 func (h *LearningStateHandler) handleMechanic(w http.ResponseWriter, r *http.Request, sessionID, conceptID, mechanicID string) {

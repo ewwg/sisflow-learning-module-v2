@@ -276,6 +276,71 @@ func loadCanonicalSkillMap(db *sql.DB, userID string) ([]canonicalTopic, error) 
 	return out, nil
 }
 
+// loadCanonicalSkillCatalog returns the complete platform Skill registry.
+// Curriculum mappings enrich catalog entries with operational progress, but
+// an absent mapping is not treated as an absent Skill.
+func loadCanonicalSkillCatalog(db *sql.DB, topicMap []canonicalTopic) ([]canonicalSkill, error) {
+	progressByID := make(map[string]canonicalSkill)
+	operationsByID := make(map[string]map[string]canonicalOperation)
+	for _, topic := range topicMap {
+		for _, skill := range topic.Skills {
+			entry, exists := progressByID[skill.ID]
+			if !exists {
+				entry = skill
+				entry.Operations = []canonicalOperation{}
+				progressByID[skill.ID] = entry
+				operationsByID[skill.ID] = map[string]canonicalOperation{}
+			}
+			for _, operation := range skill.Operations {
+				if _, exists := operationsByID[skill.ID][operation.Code]; !exists {
+					operationsByID[skill.ID][operation.Code] = operation
+				}
+			}
+		}
+	}
+
+	rows, err := db.Query(`
+		SELECT sk.id::text, sk.code, sk.name, COALESCE(sk.description, '')
+		FROM public.skills sk
+		ORDER BY sk.name, sk.id`)
+	if err != nil {
+		return nil, fmt.Errorf("query canonical Skill registry: %w", err)
+	}
+	defer rows.Close()
+
+	catalog := make([]canonicalSkill, 0)
+	for rows.Next() {
+		var id, code, name, description string
+		if err := rows.Scan(&id, &code, &name, &description); err != nil {
+			return nil, fmt.Errorf("scan canonical Skill: %w", err)
+		}
+		entry, mapped := progressByID[id]
+		if !mapped {
+			entry = canonicalSkill{
+				ID: id, Code: code, Name: name, Description: description,
+				Level: "not_assessed", Status: "not_assessed",
+				Operations: []canonicalOperation{},
+			}
+		} else {
+			entry.Code, entry.Name, entry.Description = code, name, description
+			for _, operation := range operationsByID[id] {
+				entry.Operations = append(entry.Operations, operation)
+			}
+			sort.Slice(entry.Operations, func(i, j int) bool {
+				if entry.Operations[i].Name != entry.Operations[j].Name {
+					return entry.Operations[i].Name < entry.Operations[j].Name
+				}
+				return entry.Operations[i].ID < entry.Operations[j].ID
+			})
+		}
+		catalog = append(catalog, entry)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate canonical Skill registry: %w", err)
+	}
+	return catalog, nil
+}
+
 func assessCanonicalLevel(attempts, correct, exerciseCount, activeDays int) string {
 	if attempts >= 5 && correct >= 4 && float64(correct)/float64(attempts) >= 0.90 && exerciseCount >= 3 && activeDays >= 2 {
 		return "mastered"

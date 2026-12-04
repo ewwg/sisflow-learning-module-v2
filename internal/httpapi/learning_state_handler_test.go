@@ -181,6 +181,41 @@ func TestLearningStateHandlerMapsMissingStateTo404(t *testing.T) {
 	}
 }
 
+func TestLearningStateHandlerReturnsConceptAndEvidenceNames(t *testing.T) {
+	concept := mastery.Concept{ID: "c1", Title: "Различать силуэты юбок", Definition: mastery.ConceptDefinition{
+		Description: "Определять характерную форму юбки",
+		Evidence:    []mastery.EvidenceDefinition{{ID: "a_line", Title: "А-силуэт", Description: "Расширение от талии к низу"}},
+	}}
+	repo := &learningStateRepoStub{concept: json.RawMessage(`{"concept_id":"c1","level":0,"closure_status":"open","evidence_states":[]}`)}
+	h := &LearningStateHandler{Repository: repo, Concepts: map[string]mastery.Concept{"c1": concept}}
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/learning-state/concepts/c1", nil)
+	req.Header.Set("X-Session-Id", "activity-1")
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d, body=%s", w.Code, w.Body.String())
+	}
+	for _, want := range []string{`"title":"Различать силуэты юбок"`, `"description":"Определять характерную форму юбки"`, `"title":"А-силуэт"`} {
+		if !strings.Contains(w.Body.String(), want) {
+			t.Fatalf("response missing %s: %s", want, w.Body.String())
+		}
+	}
+}
+
+func TestLearningStateHandlerReturnsConceptDefinitionBeforeFirstObservation(t *testing.T) {
+	concept := mastery.Concept{ID: "c1", Title: "Различать силуэты юбок", Definition: mastery.ConceptDefinition{
+		Evidence: []mastery.EvidenceDefinition{{ID: "a_line", Title: "А-силуэт"}},
+	}}
+	h := &LearningStateHandler{Repository: &learningStateRepoStub{}, Concepts: map[string]mastery.Concept{"c1": concept}}
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/learning-state/concepts/c1", nil)
+	req.Header.Set("X-Session-Id", "activity-1")
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"state":null`) || !strings.Contains(w.Body.String(), `"title":"А-силуэт"`) {
+		t.Fatalf("status = %d, body=%s", w.Code, w.Body.String())
+	}
+}
+
 func TestLearningStateHandlerReadsMechanicState(t *testing.T) {
 	repo := &learningStateRepoStub{}
 	h := &LearningStateHandler{Repository: repo}
@@ -197,7 +232,9 @@ func TestLearningStateHandlerProjectsSkillLevelFromConceptState(t *testing.T) {
 	repo := &learningStateRepoStub{concept: json.RawMessage(`{"concept_id":"skirt_silhouette_identification","level":2,"closure_status":"open"}`)}
 	h := &LearningStateHandler{Repository: repo, SkillMappings: []skilllevel.Mapping{{
 		ConceptID: "skirt_silhouette_identification", SkillID: "188", SkillCode: "silhouette_differentiation", Role: "primary", Weight: 1, Required: true,
-	}}, SkillPolicies: []skilllevel.SkillPolicy{{SkillID: "188", SkillCode: "silhouette_differentiation", Version: "1.0.0", Aggregation: skilllevel.AggregateMinimum}}, MappingVersion: "2.0.0"}
+	}}, SkillPolicies: []skilllevel.SkillPolicy{{SkillID: "188", SkillCode: "silhouette_differentiation", Version: "1.0.0", Aggregation: skilllevel.AggregateMinimum}}, MappingVersion: "2.0.0",
+		SkillCatalog: map[string]SkillCatalogEntry{"188": {Title: "Различать силуэты одежды", Description: "Определять силуэт по форме изделия"}},
+	}
 	r := httptest.NewRequest(http.MethodGet, "/api/v1/learning-state/skills", nil)
 	r.Header.Set("X-Session-Id", "activity-1")
 	w := httptest.NewRecorder()
@@ -205,7 +242,7 @@ func TestLearningStateHandlerProjectsSkillLevelFromConceptState(t *testing.T) {
 	if w.Code != http.StatusOK {
 		t.Fatalf("status = %d, body=%s", w.Code, w.Body.String())
 	}
-	for _, want := range []string{`"skill_id":"188"`, `"skill_code":"silhouette_differentiation"`, `"level":2`, `"status":"developing"`} {
+	for _, want := range []string{`"skill_id":"188"`, `"skill_code":"silhouette_differentiation"`, `"title":"Различать силуэты одежды"`, `"level":2`, `"status":"developing"`} {
 		if !strings.Contains(w.Body.String(), want) {
 			t.Fatalf("response missing %s: %s", want, w.Body.String())
 		}

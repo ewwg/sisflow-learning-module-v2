@@ -6,13 +6,15 @@ import { startActivitySession } from "../lib/telemetry";
 const MAX_LEVEL = 5;
 const statusLabels = {
     not_assessed: "Не оценён",
-    introduced: "Начальный",
+    introduced: "Уровень ещё не подтверждён",
     developing: "Развивается",
+    proficient: "Уверенный",
+    assessed: "Оценён",
     mastered: "Освоен",
     verified: "Подтверждено",
     unverified: "Не подтверждено",
-    open: "Открыт",
-    closed: "Закрыт",
+    open: "Не завершён",
+    closed: "Завершён",
 };
 
 const formatDate = (value) => value ? new Date(value).toLocaleString("ru-RU", {
@@ -40,19 +42,56 @@ async function readHistory(sessionId, signal) {
 async function loadMastery(signal) {
     const sessionId = await startActivitySession();
     const headers = { "X-Session-Id": sessionId };
-    const [skillResponse, history, timelineResponse] = await Promise.all([
+    const [skillResponse, history, timelineResponse, progressResponse] = await Promise.all([
         apiFetch("/api/v1/learning-state/skills", { signal, headers }),
         readHistory(sessionId, signal),
         apiFetch("/api/v1/learning-state/skills/timeline", { signal, headers }),
+        apiFetch("/api/v1/progress/overview", { signal }),
     ]);
-    const skills = Array.isArray(skillResponse?.skills) ? skillResponse.skills : [];
+    const projectedSkills = Array.isArray(skillResponse?.skills) ? skillResponse.skills : [];
+    const projectedById = new Map(projectedSkills.map((skill) => [String(skill.skill_id), skill]));
+    const canonicalSkills = Array.isArray(progressResponse?.skill_catalog) ? progressResponse.skill_catalog : [];
+    const levelByCanonicalStatus = { not_assessed: 0, introduced: 1, developing: 2, proficient: 4, mastered: 5 };
+    const skills = canonicalSkills.length
+        ? canonicalSkills.map((canonical) => {
+            const projected = projectedById.get(String(canonical.skill_id));
+            if (projected) {
+                return {
+                    ...projected,
+                    title: canonical.name || projected.title,
+                    description: canonical.description || projected.description,
+                    operations: canonical.operations || [],
+                };
+            }
+            return {
+                skill_id: canonical.skill_id,
+                skill_code: canonical.skill_code,
+                title: canonical.name,
+                description: canonical.description,
+                level: levelByCanonicalStatus[canonical.level] ?? 0,
+                status: canonical.level === "mastered" ? "mastered"
+                    : canonical.level === "proficient" ? "proficient"
+                        : canonical.level === "developing" ? "developing"
+                            : canonical.level === "introduced" ? "introduced"
+                                : (canonical.status || "not_assessed"),
+                concept_ids: [],
+                assessed_concepts: 0,
+                total_concepts: 0,
+                operations: canonical.operations || [],
+            };
+        })
+        : projectedSkills;
     const conceptIds = [...new Set(skills.flatMap((skill) => skill.concept_ids || []))];
     const conceptResults = await Promise.all(conceptIds.map(async (conceptId) => {
         try {
             const result = await apiFetch(`/api/v1/learning-state/concepts/${encodeURIComponent(conceptId)}`, {
                 signal, headers,
             });
-            return [conceptId, result?.state ?? null];
+            return [conceptId, {
+                ...(result?.state && typeof result.state === "object" ? result.state : {}),
+                title: result?.title || conceptId,
+                definition: result?.definition || null,
+            }];
         } catch (error) {
             if (error?.status === 404) return [conceptId, null];
             throw error;
@@ -137,7 +176,7 @@ function EvidenceTimeline({ events }) {
 }
 
 
-function SkillTimeline({ timeline }) {
+function SkillTimeline({ timeline, skillNames = {} }) {
     const skills = [...new Map(timeline.flatMap((point) => (point.skills || []).map((skill) => [skill.skill_id, skill]))).values()];
     if (!timeline.length || !skills.length) {
         return <p className="mastery-muted">Пока недостаточно Evidence-событий для динамики SkillLevel.</p>;
@@ -157,7 +196,7 @@ function SkillTimeline({ timeline }) {
     return (
         <>
             <div className="mastery-skill-trend__legend">
-                {skills.map((skill, index) => <span key={skill.skill_id}><i className={`mastery-skill-trend__swatch mastery-skill-trend__swatch--${index % 5 + 1}`} />{skill.skill_code || skill.skill_id}</span>)}
+                {skills.map((skill, index) => <span key={skill.skill_id}><i className={`mastery-skill-trend__swatch mastery-skill-trend__swatch--${index % 5 + 1}`} />{skillNames[skill.skill_id] || skill.skill_code || skill.skill_id}</span>)}
             </div>
             <div className="mastery-timeline-scroll" role="region" aria-label="Динамика SkillLevel; прокручивайте по горизонтали для просмотра всей истории" tabIndex="0">
                 <svg className="mastery-skill-trend" viewBox={`0 0 ${width} ${height}`} style={{ width: `${width}px`, height: `${height}px` }} preserveAspectRatio="xMidYMid meet" role="img" aria-label="Динамика уровней освоения навыков по истории Evidence">
@@ -207,7 +246,8 @@ export default function MasteryDashboard() {
     const observations = useMemo(() => events.filter((event) => event?.event_type === "evidence_observation_recorded"), [events]);
     const assessedConcepts = Object.values(concepts).filter(Boolean);
     const masteredSkills = (data?.skills || []).filter((skill) => skill.status === "mastered").length;
-    const activeSkills = (data?.skills || []).filter((skill) => skill.status === "developing").length;
+    const activeSkills = (data?.skills || []).filter((skill) => ["developing", "introduced", "in_progress"].includes(skill.status)).length;
+    const skillNames = Object.fromEntries((data?.skills || []).map((skill) => [skill.skill_id, skill.title || skill.skill_code || skill.skill_id]));
 
     return (
         <section className="mastery-dashboard" aria-labelledby="mastery-dashboard-title">
@@ -233,7 +273,7 @@ export default function MasteryDashboard() {
             {!loading && !error && data && (
                 <>
                     <div className="mastery-summary">
-                        <article><strong>{data.skills.length}</strong><span>навыков в карте</span></article>
+                        <article><strong>{data.skills.length}</strong><span>навыков в каталоге</span></article>
                         <article><strong>{masteredSkills}</strong><span>освоено</span></article>
                         <article><strong>{activeSkills}</strong><span>развивается</span></article>
                         <article><strong>{observations.length}</strong><span>наблюдений Evidence</span></article>
@@ -244,15 +284,16 @@ export default function MasteryDashboard() {
                             <h3>Текущий уровень навыков</h3>
                             <span>Шкала 0–5</span>
                         </div>
-                        {data.skills.length === 0 ? <p className="mastery-muted">Skill Mapping пока не содержит навыков.</p> : (
+                        {data.skills.length === 0 ? <p className="mastery-muted">В каноническом каталоге пока нет навыков.</p> : (
                             <div className="mastery-skill-list">
                                 {data.skills.map((skill) => (
                                     <article className="mastery-skill" key={skill.skill_id}>
                                         <div className="mastery-skill__top">
-                                            <div><strong>{skill.skill_code || skill.skill_id}</strong><small>{statusLabels[skill.status] || skill.status}</small></div>
-                                            <LevelBar level={skill.level} label={skill.skill_code || skill.skill_id} />
+                                            <div><strong>{skill.title || skill.skill_code || skill.skill_id}</strong><small>{statusLabels[skill.status] || skill.status}</small></div>
+                                            <LevelBar level={skill.level} label={skill.title || skill.skill_code || skill.skill_id} />
                                         </div>
-                                        <div className="mastery-skill__meta">Concepts: {skill.assessed_concepts}/{skill.total_concepts} оценено · {skill.concept_ids?.length || 0} в карте</div>
+                                        {skill.description && <p className="mastery-skill__description">{skill.description}</p>}
+                                        <div className="mastery-skill__meta">{skill.concept_ids?.length ? `Состав навыка: ${skill.assessed_concepts}/${skill.total_concepts} Concepts оценено` : "Связанные Concepts пока не настроены"}</div>
                                     </article>
                                 ))}
                             </div>
@@ -264,7 +305,7 @@ export default function MasteryDashboard() {
                             <h3>Динамика освоения навыков</h3>
                             <span>Пересчёт SkillLevel после каждого Evidence-события · все сессии</span>
                         </div>
-                        <SkillTimeline timeline={skillTimeline} />
+                        <SkillTimeline timeline={skillTimeline} skillNames={skillNames} />
                     </div>
 
                     <div className="mastery-panel">
@@ -274,23 +315,42 @@ export default function MasteryDashboard() {
                         </div>
                         {data.skills.flatMap((skill) => (skill.concept_ids || []).map((conceptId) => ({ skill, conceptId }))).filter(({ conceptId }) => concepts[conceptId]).map(({ skill, conceptId }) => {
                             const concept = concepts[conceptId];
-                            const evidence = concept.evidence_states || [];
+                            const storedEvidence = concept.evidence_states || [];
+                            const evidenceDefinitions = concept.definition?.evidence || [];
+                            const evidence = evidenceDefinitions.length
+                                ? evidenceDefinitions.map((definition) => ({
+                                    evidence_id: definition.id,
+                                    status: storedEvidence.find((item) => item.evidence_id === definition.id)?.status || "unverified",
+                                    observations: storedEvidence.find((item) => item.evidence_id === definition.id)?.observations || [],
+                                    archived_observations: storedEvidence.find((item) => item.evidence_id === definition.id)?.archived_observations || [],
+                                    title: definition.title,
+                                    description: definition.description,
+                                }))
+                                : storedEvidence;
                             const verified = evidence.filter((item) => item.status === "verified").length;
                             return (
                                 <article className="mastery-concept" key={`${skill.skill_id}:${conceptId}`}>
                                     <div className="mastery-concept__top">
-                                        <div><strong>{conceptId}</strong><small>{skill.skill_code}</small></div>
-                                        <LevelBar level={concept.level} label={conceptId} />
+                                        <div><strong>{concept.title || conceptId}</strong><small>{skill.title || skill.skill_code}</small></div>
+                                        <LevelBar level={concept.level} label={concept.title || conceptId} />
                                     </div>
-                                    <div className="mastery-concept__meta">{statusLabels[concept.closure_status] || concept.closure_status || "—"} · Evidence подтверждено: {verified}/{evidence.length}</div>
-                                    {evidence.map((item) => (
-                                        <div className="mastery-evidence" key={item.evidence_id}>
-                                            <span className={`mastery-evidence__dot ${item.status === "verified" ? "is-verified" : "is-open"}`} />
-                                            <span className="mastery-evidence__name">{item.evidence_id}</span>
-                                            <span className="mastery-evidence__state">{statusLabels[item.status] || item.status}</span>
-                                            <span className="mastery-evidence__count">{item.observations?.length || 0} попыт.</span>
-                                        </div>
-                                    ))}
+                                    <div className="mastery-concept__meta">{concept.definition?.description || ""}</div>
+                                    <div className="mastery-concept__meta">{statusLabels[concept.closure_status] || concept.closure_status || "Ещё не оценён"} · Evidence подтверждено: {verified}/{evidence.length}</div>
+                                    {evidence.map((item) => {
+                                        const definition = (concept.definition?.evidence || []).find((entry) => entry.id === item.evidence_id);
+                                        const attempts = (item.observations?.length || 0) + (item.archived_observations?.length || 0);
+                                        return (
+                                            <div className="mastery-evidence" key={item.evidence_id}>
+                                                <span className={`mastery-evidence__dot ${item.status === "verified" ? "is-verified" : "is-open"}`} />
+                                                <span className="mastery-evidence__name-wrap">
+                                                    <span className="mastery-evidence__name">{definition?.title || item.title || item.evidence_id}</span>
+                                                    {(definition?.description || item.description) && <small className="mastery-evidence__description">{definition?.description || item.description}</small>}
+                                                </span>
+                                                <span className="mastery-evidence__state">{statusLabels[item.status] || item.status}</span>
+                                                <span className="mastery-evidence__count">{attempts} попыт.</span>
+                                            </div>
+                                        );
+                                    })}
                                 </article>
                             );
                         })}

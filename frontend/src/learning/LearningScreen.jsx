@@ -46,6 +46,8 @@ export default function LearningScreen() {
     const [courseTreeLoaded, setCourseTreeLoaded] = useState(false);
     const trackedCourseRef = useRef(null);
     const trackedLearningLocationRef = useRef(null);
+    const submittedExerciseAttemptRef = useRef(null);
+    const completedExerciseAttemptsRef = useRef(new Set());
 
     const initialLoadDone = useRef(false);
     const targetUnit = searchParams.get("unit");
@@ -335,6 +337,11 @@ export default function LearningScreen() {
 
     async function handleAction(action, input = {}) {
         setError(null);
+        // Snapshot the unit/evaluation before the Runtime response replaces them.
+        const sourceUnit = unit;
+        const sourceEvaluation = evaluation;
+        const sourceScreen = screen;
+        const sourceTaskInstanceId = taskInstanceBinding?.unitId === unit?.id ? taskInstanceBinding.id : null;
         try {
             const activitySessionId = await startActivitySession();
             await flushActivityTelemetry();
@@ -353,6 +360,63 @@ export default function LearningScreen() {
                     },
                 }
             );
+            if (action === "submit" && input.clientAttemptId && sourceUnit?.id) {
+                submittedExerciseAttemptRef.current = {
+                    unitId: sourceUnit.id,
+                    clientAttemptId: input.clientAttemptId,
+                    attemptNumber: attempts + 1,
+                };
+            } else if ((action === "retry" || action === "skip") && submittedExerciseAttemptRef.current?.unitId === sourceUnit?.id) {
+                submittedExerciseAttemptRef.current = null;
+            }
+
+            // An exercise is completed only when the learner successfully
+            // advances from a correctly evaluated exercise. A correct answer
+            // alone is not enough: the learner may still be reviewing feedback.
+            const sourceUnitType = courseTree?.units?.find((item) => item.id === sourceUnit?.id)?.type ?? sourceUnit?.type;
+            const submittedAttempt = submittedExerciseAttemptRef.current;
+            if (
+                (action === "next" || action === "finish_screen") &&
+                sourceUnitType === "exercise" &&
+                sourceEvaluation?.correct === true &&
+                submittedAttempt?.unitId === sourceUnit.id
+            ) {
+                const completionKey = `${sourceUnit.id}:${submittedAttempt.clientAttemptId}`;
+                if (!completedExerciseAttemptsRef.current.has(completionKey)) {
+                    completedExerciseAttemptsRef.current.add(completionKey);
+                    const exerciseElement = (sourceScreen?.elements ?? []).find((item) =>
+                        ["single_choice", "multi_choice", "true_false", "text_input", "ordering", "matching", "image_choice", "image_hotspot"].includes(item?.type)
+                    );
+                    const exerciseId = sourceUnit.exerciseId ?? sourceUnit.id;
+                    const taskInstanceId = sourceTaskInstanceId ?? `${id}:${sourceUnit.id}:${exerciseId}`;
+                    trackActivityEvent("exercise_completed", {
+                        course_id: id || null,
+                        unit_id: sourceUnit.id,
+                        exercise_id: exerciseId,
+                        screen_id: sourceScreen?.id ?? sourceUnit.screenId ?? null,
+                        task_id: String(exerciseElement?.properties?.data?.taskId ?? exerciseElement?.properties?.data?.exerciseId ?? exerciseId),
+                        task_instance_id: taskInstanceId,
+                        element_id: exerciseElement?.id ?? input.elementId ?? null,
+                        exercise_type: exerciseElement?.properties?.data?.type ?? exerciseElement?.type ?? null,
+                        client_attempt_id: submittedAttempt.clientAttemptId,
+                        attempt_number: submittedAttempt.attemptNumber,
+                        correct: true,
+                        completion_trigger_action: action,
+                        completed_at: new Date().toISOString(),
+                        context: {
+                            course_id: id || null,
+                            unit_id: sourceUnit.id,
+                            exercise_id: exerciseId,
+                            screen_id: sourceScreen?.id ?? sourceUnit.screenId ?? null,
+                        },
+                    });
+                    void flushActivityTelemetry().catch((telemetryError) => {
+                        console.error("Could not flush exercise completion telemetry:", telemetryError);
+                    });
+                }
+                submittedExerciseAttemptRef.current = null;
+            }
+
             applyResponse(data);
             if (data.unit?.id) {
                 jumpProcessed.current = data.unit.id;
