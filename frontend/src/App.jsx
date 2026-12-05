@@ -16,6 +16,7 @@ import SkillMasteryScreen from "./progress/SkillMasteryScreen";
 import ActivityHistoryScreen from "./history/ActivityHistoryScreen";
 import LearningListScreen from "./learning-list/LearningListScreen";
 import CourseTransitionGraph from "./course-graph/CourseTransitionGraph";
+import AIChatScreen from "./ai/AIChatScreen";
 
 import LadyPhotoCoursePlayer from "./learning/LadyPhotoCoursePlayer";
 
@@ -50,6 +51,7 @@ function App() {
                         {/* <Route path="/" element={<CourseCatalog />} /> */}
                         <Route path="/learning/:id" element={<LearningScreen />} />
                         <Route path="/learning" element={<LearningListScreen />} />
+                        <Route path="/ai" element={<AIChatScreen />} />
                         <Route path="/course-graph" element={<CourseTransitionGraph />} />
                         <Route path="/lessons" element={<LessonsScreen />} />
                         <Route path="/progress" element={<ProgressScreen />} />

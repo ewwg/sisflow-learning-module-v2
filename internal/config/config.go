@@ -4,7 +4,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"strconv"
+	"strings"
 
+	"github.com/sisflow/learning-module/internal/ai"
 	learningruntime "github.com/sisflow/learning-module/learning/runtime"
 	"github.com/sisflow/learning-module/notifications"
 )
@@ -35,6 +38,15 @@ type AdminDocsConfig struct {
 }
 
 // ////
+type AISettings struct {
+	Enabled bool `json:"enabled"`
+}
+
+type LoggingConfig struct {
+	Level string `json:"level"`
+	File  string `json:"file"`
+}
+
 type Config struct {
 	Addr         string `json:"addr"`
 	DatabaseURL  string `json:"database_url"`
@@ -54,6 +66,9 @@ type Config struct {
 
 	AdminDocs     AdminDocsConfig      `json:"admin_docs"`
 	Notifications notifications.Config `json:"notifications"`
+	AI            AISettings           `json:"ai"`
+	Logging       LoggingConfig        `json:"logging"`
+	LLM           ai.Config            `json:"llm"`
 
 	Registry learningruntime.Registry         `json:"-"`
 	Index    *learningruntime.CourseIndex     `json:"-"`
@@ -74,6 +89,8 @@ func Default() Config {
 		ExercisesDir:   "./learning/exercises",
 		StaticDir:      "./learning/static",
 		ExtractedDir:   "C:/Go/sisflow-learning-module-v2/EXTRACTED",
+		Logging:        LoggingConfig{Level: "info", File: "./data/sisflow.log"},
+		LLM:            ai.DefaultConfig(),
 	}
 }
 
@@ -112,6 +129,80 @@ func Load() (Config, error) {
 	}
 	if v := os.Getenv("EXTRACTED_DIR"); v != "" {
 		cfg.ExtractedDir = v
+	}
+
+	// AI settings are configured in config.json; environment variables override
+	// them for deployment secrets and emergency/runtime overrides.
+	if v := strings.TrimSpace(os.Getenv("AI_ENABLED")); v != "" {
+		if parsed, parseErr := strconv.ParseBool(v); parseErr == nil {
+			cfg.AI.Enabled = parsed
+		}
+	}
+	if v := strings.TrimSpace(os.Getenv("LLM_PROVIDER")); v != "" {
+		cfg.LLM.Provider = v
+	} else if v := strings.TrimSpace(os.Getenv("AI_PROVIDER")); v != "" {
+		cfg.LLM.Provider = v
+	}
+	if v := strings.TrimSpace(os.Getenv("LLM_BASE_URL")); v != "" {
+		cfg.LLM.BaseURL = v
+	} else if v := strings.TrimSpace(os.Getenv("AI_BASE_URL")); v != "" {
+		cfg.LLM.BaseURL = v
+	}
+	if v := strings.TrimSpace(os.Getenv("LLM_MODEL")); v != "" {
+		cfg.LLM.Models = []string{v}
+	} else if v := strings.TrimSpace(os.Getenv("AI_MODEL")); v != "" {
+		cfg.LLM.Models = []string{v}
+	}
+	if v := strings.TrimSpace(os.Getenv("LLM_MODELS")); v != "" {
+		models := strings.Split(v, ",")
+		cfg.LLM.Models = cfg.LLM.Models[:0]
+		for _, model := range models {
+			if model = strings.TrimSpace(model); model != "" {
+				cfg.LLM.Models = append(cfg.LLM.Models, model)
+			}
+		}
+	}
+	if v := strings.TrimSpace(os.Getenv("LLM_TEMPERATURE")); v != "" {
+		if parsed, parseErr := strconv.ParseFloat(v, 64); parseErr == nil && parsed >= 0 && parsed <= 2 {
+			cfg.LLM.Temperature = parsed
+		}
+	}
+	if v := strings.TrimSpace(os.Getenv("LLM_MAX_TOKENS")); v != "" {
+		if parsed, parseErr := strconv.Atoi(v); parseErr == nil && parsed > 0 {
+			cfg.LLM.MaxOutputTokens = parsed
+		}
+	} else if v := strings.TrimSpace(os.Getenv("AI_MAX_OUTPUT_TOKENS")); v != "" {
+		if parsed, parseErr := strconv.Atoi(v); parseErr == nil && parsed > 0 {
+			cfg.LLM.MaxOutputTokens = parsed
+		}
+	}
+	if v := strings.TrimSpace(os.Getenv("LLM_TIMEOUT_SECONDS")); v != "" {
+		if parsed, parseErr := strconv.Atoi(v); parseErr == nil && parsed > 0 {
+			cfg.LLM.TimeoutSeconds = parsed
+		}
+	} else if v := strings.TrimSpace(os.Getenv("AI_TIMEOUT_SECONDS")); v != "" {
+		if parsed, parseErr := strconv.Atoi(v); parseErr == nil && parsed > 0 {
+			cfg.LLM.TimeoutSeconds = parsed
+		}
+	}
+	if v := strings.TrimSpace(os.Getenv("LLM_PROXY")); v != "" {
+		cfg.LLM.Proxy = v
+	}
+	if v := strings.TrimSpace(os.Getenv("OPENROUTER_API_KEY")); v != "" {
+		cfg.LLM.APIKey = v
+	}
+	if v := strings.TrimSpace(os.Getenv("LLM_API_KEY")); v != "" {
+		cfg.LLM.APIKey = v
+	}
+	if v := strings.TrimSpace(os.Getenv("LOG_LEVEL")); v != "" {
+		cfg.Logging.Level = v
+	}
+	if v := strings.TrimSpace(os.Getenv("LOG_FILE")); v != "" {
+		cfg.Logging.File = v
+	}
+	cfg.LLM.Enabled = cfg.AI.Enabled
+	if cfg.LLM.APIKey == "" {
+		cfg.LLM.APIKey = strings.TrimSpace(os.Getenv("AI_API_KEY"))
 	}
 
 	// ─── Registry ─────────────────────────────────────

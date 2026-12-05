@@ -13,6 +13,7 @@ import (
 	"log"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -21,6 +22,7 @@ import (
 
 	_ "github.com/lib/pq"
 
+	"github.com/sisflow/learning-module/internal/ai"
 	"github.com/sisflow/learning-module/internal/config"
 	learningcontent "github.com/sisflow/learning-module/internal/content"
 	"github.com/sisflow/learning-module/internal/httpapi"
@@ -135,13 +137,37 @@ func (a *learningApp) handleAssignmentExecute(w http.ResponseWriter, r *http.Req
 	})
 }
 
+func aiProxyForLog(raw string) string {
+	proxyURL, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || proxyURL == nil {
+		if strings.TrimSpace(raw) == "" {
+			return ""
+		}
+		return "<invalid-proxy-url>"
+	}
+	if proxyURL.User != nil {
+		proxyURL.User = url.UserPassword("***", "***")
+	}
+	return proxyURL.String()
+}
+
 func main() {
 	cfg, err := config.Load()
 	if err != nil {
 		log.Fatalf("load config: %v", err)
 	}
 
-	log.Printf("config: addr=%s", cfg.Addr)
+	if cfg.Logging.File != "" {
+		if err := os.MkdirAll(filepath.Dir(cfg.Logging.File), 0o755); err != nil {
+			log.Fatalf("create log directory: %v", err)
+		}
+		logFile, openErr := os.OpenFile(cfg.Logging.File, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
+		if openErr != nil {
+			log.Fatalf("open log file: %v", openErr)
+		}
+		log.SetOutput(io.MultiWriter(os.Stdout, logFile))
+	}
+	log.Printf("config: addr=%s log_level=%s", cfg.Addr, cfg.Logging.Level)
 
 	concepts, err := learningcontent.LoadMasteryConcepts(cfg.ContentDir)
 	if err != nil {
@@ -230,6 +256,10 @@ func main() {
 	}
 
 	mux := http.NewServeMux()
+	aiService := ai.NewService(cfg.LLM, nil)
+	aiHandler := &httpapi.AIChatHandler{Service: aiService, ContextBuilder: &ai.ContextBuilder{DB: db}}
+	mux.Handle("/api/v1/ai/", aiHandler)
+	log.Printf("[AI][info] event=ai.gateway.initialized configured=%t provider=%s model=%s api_key_present=%t proxy=%q timeout=%s", aiService.Enabled(), aiService.PublicStatus()["provider"], aiService.PublicStatus()["model"], strings.TrimSpace(cfg.LLM.APIKey) != "", aiProxyForLog(cfg.LLM.Proxy), cfg.LLM.EffectiveTimeout())
 	mux.HandleFunc("/api/v1/learning/", app.handleLearning)
 	mux.HandleFunc("/api/v1/assignments/execute", app.handleAssignmentExecute)
 

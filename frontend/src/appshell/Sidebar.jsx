@@ -11,6 +11,7 @@ import { NavLink, Link, useLocation } from "react-router-dom";
 
 
 const NAV_ITEMS = [
+    { to: "/ai", label: "AI-куратор", icon: "sparkle" },
     { to: "/lessons", label: "Lessons", icon: "book" },
     { to: "/progress", label: "Analytics", icon: "chart" },
     { to: "/history", label: "Activity History", icon: "clock" },
