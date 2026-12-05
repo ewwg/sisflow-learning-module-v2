@@ -116,3 +116,74 @@ func TestOpenAICompatibleProviderSendsTemperature(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestOpenAICompatibleProviderRetriesWhenReasoningConsumesOutputLimit(t *testing.T) {
+	calls := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		var request chatCompletionsRequest
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+			t.Fatal(err)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		if calls == 1 {
+			if request.MaxTokens != 500 {
+				t.Fatalf("first max_tokens = %d, want 500", request.MaxTokens)
+			}
+			_, _ = w.Write([]byte(`{"choices":[{"finish_reason":"length","message":{"role":"assistant","content":null,"reasoning":"internal analysis"}}],"usage":{"completion_tokens":500}}`))
+			return
+		}
+		if request.MaxTokens != 1500 {
+			t.Fatalf("retry max_tokens = %d, want 1500", request.MaxTokens)
+		}
+		_, _ = w.Write([]byte(`{"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"Готовый ответ"}}],"usage":{"completion_tokens":720}}`))
+	}))
+	defer server.Close()
+
+	provider := NewOpenAICompatibleProvider(server.Client())
+	answer, err := provider.Chat(context.Background(), Config{
+		BaseURL: server.URL, APIKey: "test", Model: "reasoning-model", MaxOutputTokens: 500, Timeout: time.Second,
+	}, []Message{{Role: "user", Content: "Проанализируй данные"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if answer != "Готовый ответ" {
+		t.Fatalf("answer = %q", answer)
+	}
+	if calls != 2 {
+		t.Fatalf("request count = %d, want 2", calls)
+	}
+}
+
+func TestOpenAICompatibleProviderReturnsUsefulErrorAfterTruncationRetry(t *testing.T) {
+	calls := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"choices":[{"finish_reason":"length","message":{"role":"assistant","content":null,"reasoning":"internal analysis"}}]}`))
+	}))
+	defer server.Close()
+
+	provider := NewOpenAICompatibleProvider(server.Client())
+	_, err := provider.Chat(context.Background(), Config{
+		BaseURL: server.URL, APIKey: "test", Model: "reasoning-model", MaxOutputTokens: 500, Timeout: time.Second,
+	}, []Message{{Role: "user", Content: "Проанализируй данные"}})
+	if err == nil {
+		t.Fatal("expected truncation error")
+	}
+	if !strings.Contains(err.Error(), "finish_reason=length") || !strings.Contains(err.Error(), "max_tokens=1500") || !strings.Contains(err.Error(), "reasoning_present=true") {
+		t.Fatalf("error lacks diagnostics: %v", err)
+	}
+	if calls != 2 {
+		t.Fatalf("request count = %d, want 2", calls)
+	}
+}
+
+func TestNextOutputTokenLimit(t *testing.T) {
+	cases := []struct{ input, want int }{{500, 1500}, {1024, 3072}, {7000, 8192}, {8192, 8192}}
+	for _, tc := range cases {
+		if got := nextOutputTokenLimit(tc.input); got != tc.want {
+			t.Errorf("nextOutputTokenLimit(%d) = %d, want %d", tc.input, got, tc.want)
+		}
+	}
+}

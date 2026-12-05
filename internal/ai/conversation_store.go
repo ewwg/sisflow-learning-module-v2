@@ -1,0 +1,176 @@
+package ai
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+)
+
+var ErrConversationNotFound = errors.New("AI conversation not found")
+
+type Conversation struct {
+	ID            string          `json:"id"`
+	UserID        string          `json:"user_id"`
+	Role          string          `json:"role"`
+	Title         string          `json:"title"`
+	State         json.RawMessage `json:"state"`
+	Summary       string          `json:"summary"`
+	Status        string          `json:"status"`
+	CreatedAt     time.Time       `json:"created_at"`
+	UpdatedAt     time.Time       `json:"updated_at"`
+	LastMessageAt *time.Time      `json:"last_message_at,omitempty"`
+}
+
+type StoredMessage struct {
+	ID        int64     `json:"id"`
+	Role      string    `json:"role"`
+	Content   string    `json:"content"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+type ConversationStore struct{ DB *sql.DB }
+
+func (s *ConversationStore) Create(ctx context.Context, userID, role string) (Conversation, error) {
+	if s == nil || s.DB == nil {
+		return Conversation{}, errors.New("conversation store database is unavailable")
+	}
+	userID = strings.TrimSpace(userID)
+	if userID == "" {
+		userID = defaultContextUserID
+	}
+	role = normalizeRole(role)
+	var c Conversation
+	err := s.DB.QueryRowContext(ctx, `INSERT INTO public.ai_conversations(user_id,active_role) VALUES($1,$2)
+        RETURNING id::text,user_id,active_role,title,state,summary,status,created_at,updated_at,last_message_at`, userID, role).
+		Scan(&c.ID, &c.UserID, &c.Role, &c.Title, &c.State, &c.Summary, &c.Status, &c.CreatedAt, &c.UpdatedAt, &c.LastMessageAt)
+	if err != nil {
+		return Conversation{}, fmt.Errorf("create AI conversation: %w", err)
+	}
+	return c, nil
+}
+
+func (s *ConversationStore) Get(ctx context.Context, userID, id string) (Conversation, error) {
+	if s == nil || s.DB == nil {
+		return Conversation{}, errors.New("conversation store database is unavailable")
+	}
+	var c Conversation
+	err := s.DB.QueryRowContext(ctx, `SELECT id::text,user_id,active_role,title,state,summary,status,created_at,updated_at,last_message_at
+        FROM public.ai_conversations WHERE id=$1::uuid AND user_id=$2`, id, userID).
+		Scan(&c.ID, &c.UserID, &c.Role, &c.Title, &c.State, &c.Summary, &c.Status, &c.CreatedAt, &c.UpdatedAt, &c.LastMessageAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Conversation{}, ErrConversationNotFound
+	}
+	if err != nil {
+		return Conversation{}, fmt.Errorf("get AI conversation: %w", err)
+	}
+	return c, nil
+}
+
+func (s *ConversationStore) List(ctx context.Context, userID string, limit int) ([]Conversation, error) {
+	if s == nil || s.DB == nil {
+		return nil, errors.New("conversation store database is unavailable")
+	}
+	if limit < 1 || limit > 100 {
+		limit = 30
+	}
+	rows, err := s.DB.QueryContext(ctx, `SELECT id::text,user_id,active_role,title,state,summary,status,created_at,updated_at,last_message_at
+        FROM public.ai_conversations WHERE user_id=$1 AND status='active' ORDER BY updated_at DESC LIMIT $2`, userID, limit)
+	if err != nil {
+		return nil, fmt.Errorf("list AI conversations: %w", err)
+	}
+	defer rows.Close()
+	out := []Conversation{}
+	for rows.Next() {
+		var c Conversation
+		if err := rows.Scan(&c.ID, &c.UserID, &c.Role, &c.Title, &c.State, &c.Summary, &c.Status, &c.CreatedAt, &c.UpdatedAt, &c.LastMessageAt); err != nil {
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+func (s *ConversationStore) Append(ctx context.Context, conversationID, role, content string, metadata map[string]any) (StoredMessage, error) {
+	if s == nil || s.DB == nil {
+		return StoredMessage{}, errors.New("conversation store database is unavailable")
+	}
+	if role != "user" && role != "assistant" && role != "system" {
+		return StoredMessage{}, errors.New("invalid message role")
+	}
+	raw, _ := json.Marshal(metadata)
+	var m StoredMessage
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return m, err
+	}
+	defer tx.Rollback()
+	err = tx.QueryRowContext(ctx, `INSERT INTO public.ai_conversation_messages(conversation_id,role,content,metadata,token_estimate)
+        VALUES($1::uuid,$2,$3,$4::jsonb,$5) RETURNING id,role,content,created_at`, conversationID, role, content, string(raw), estimateTokens(content)).Scan(&m.ID, &m.Role, &m.Content, &m.CreatedAt)
+	if err != nil {
+		return m, fmt.Errorf("append AI message: %w", err)
+	}
+	_, err = tx.ExecContext(ctx, `UPDATE public.ai_conversations SET updated_at=now(),last_message_at=now(),
+        title=CASE WHEN title='Новый диалог' AND $2='user' THEN LEFT($3,72) ELSE title END WHERE id=$1::uuid`, conversationID, role, content)
+	if err != nil {
+		return m, err
+	}
+	if err = tx.Commit(); err != nil {
+		return m, err
+	}
+	return m, nil
+}
+
+func (s *ConversationStore) History(ctx context.Context, conversationID string, limit int) ([]Message, error) {
+	if limit < 1 || limit > 100 {
+		limit = 30
+	}
+	rows, err := s.DB.QueryContext(ctx, `SELECT role,content FROM (SELECT id,role,content,created_at FROM public.ai_conversation_messages
+        WHERE conversation_id=$1::uuid AND role IN ('user','assistant') ORDER BY created_at DESC,id DESC LIMIT $2) q ORDER BY created_at,id`, conversationID, limit)
+	if err != nil {
+		return nil, fmt.Errorf("load AI conversation history: %w", err)
+	}
+	defer rows.Close()
+	out := []Message{}
+	for rows.Next() {
+		var m Message
+		if err := rows.Scan(&m.Role, &m.Content); err != nil {
+			return nil, err
+		}
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+
+func normalizeRole(role string) string {
+	switch strings.ToLower(strings.TrimSpace(role)) {
+	case "trainer", "psychologist", "owner":
+		return strings.ToLower(strings.TrimSpace(role))
+	default:
+		return "curator"
+	}
+}
+func estimateTokens(s string) int { return (len([]rune(s)) + 3) / 4 }
+
+func (s *ConversationStore) HistoryForUser(ctx context.Context, userID, conversationID string, limit int) ([]Message, error) {
+	if _, err := s.Get(ctx, userID, conversationID); err != nil {
+		return nil, err
+	}
+	return s.History(ctx, conversationID, limit)
+}
+
+func (s *ConversationStore) SetRole(ctx context.Context, userID, conversationID, role string) (string, error) {
+	role = normalizeRole(role)
+	var active string
+	err := s.DB.QueryRowContext(ctx, `UPDATE public.ai_conversations SET active_role=$3,updated_at=now() WHERE id=$1::uuid AND user_id=$2 RETURNING active_role`, conversationID, userID, role).Scan(&active)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", ErrConversationNotFound
+	}
+	if err != nil {
+		return "", fmt.Errorf("update AI conversation role: %w", err)
+	}
+	return active, nil
+}

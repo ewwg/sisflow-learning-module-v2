@@ -75,6 +75,11 @@
     "womens-swimwear": {
       "path": "./learning/courses/womens-swimwear/config",
       "active": true
+    },
+    "branching-learning": {
+      "path": "./learning/courses/branching-learning/config",
+      "active": true
     }
   }
 }
+

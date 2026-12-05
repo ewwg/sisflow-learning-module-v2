@@ -23,11 +23,14 @@
     "provider": "openrouter",
     "base_url": "https://openrouter.ai/api/v1",
     "models": [
-      "baidu/ernie-5.5-flash-preview:free"
+      "nvidia/nemotron-3.5-super-vl:free"
     ],
     "temperature": 0.7,
-    "max_tokens": 500,
-    "timeout_seconds": 45,
+    "max_tokens": 4096,
+    "reasoning": {
+      "enabled": false
+    },
+    "timeout_seconds": 180,
     "proxy": "socks5://127.0.0.1:19999"
   },
   "notifications": {
@@ -42,7 +45,6 @@
         "type": "socks5",
         "host": "127.0.0.1",
         "port": 19999
-        
       }
     },
     "policy": {

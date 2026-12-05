@@ -1,0 +1,191 @@
+package ai
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+)
+
+type Memory struct {
+	ID         string  `json:"id"`
+	Type       string  `json:"type"`
+	Content    string  `json:"content"`
+	Importance int     `json:"importance"`
+	Confidence float64 `json:"confidence"`
+	CreatedAt  string  `json:"created_at"`
+}
+type MemoryStore struct{ DB *sql.DB }
+
+func (s *MemoryStore) Save(ctx context.Context, userID, kind, content, conversationID string, messageID int64, importance int, embedding []float64, embeddingModel string) (Memory, error) {
+	if s == nil || s.DB == nil {
+		return Memory{}, errors.New("memory store database is unavailable")
+	}
+	userID = strings.TrimSpace(userID)
+	if userID == "" {
+		userID = defaultContextUserID
+	}
+	content = strings.TrimSpace(content)
+	if len([]rune(content)) < 8 || len([]rune(content)) > 4000 {
+		return Memory{}, errors.New("memory content must contain 8 to 4000 characters")
+	}
+	allowed := map[string]bool{"fact": true, "preference": true, "goal": true, "agreement": true, "experience": true, "state": true}
+	if !allowed[kind] {
+		kind = "fact"
+	}
+	if importance < 1 || importance > 5 {
+		importance = 3
+	}
+	key := normalizeMemoryKey(content)
+	var id, created string
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return Memory{}, err
+	}
+	defer tx.Rollback()
+	err = tx.QueryRowContext(ctx, `INSERT INTO public.ai_memories(user_id,memory_type,content,normalized_key,importance,confidence,source_conversation_id,source_message_id)
+ VALUES($1,$2,$3,$4,$5,0.9,NULLIF($6,'')::uuid,NULLIF($7,0))
+ ON CONFLICT DO NOTHING RETURNING id::text,created_at::text`, userID, kind, content, key, importance, conversationID, messageID).Scan(&id, &created)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = tx.QueryRowContext(ctx, `UPDATE public.ai_memories SET content=$3,importance=GREATEST(importance,$5),confidence=0.9,status='active',updated_at=now(),source_conversation_id=NULLIF($6,'')::uuid,source_message_id=NULLIF($7,0)
+ WHERE user_id=$1 AND normalized_key=$4 AND status='active' RETURNING id::text,created_at::text`, userID, kind, content, key, importance, conversationID, messageID).Scan(&id, &created)
+	}
+	if err != nil {
+		return Memory{}, fmt.Errorf("save AI memory: %w", err)
+	}
+	if len(embedding) == 1536 {
+		vec := vectorLiteral(embedding)
+		_, err = tx.ExecContext(ctx, `INSERT INTO public.ai_memory_embeddings(memory_id,embedding,embedding_model) VALUES($1::uuid,$2::vector,$3)
+ ON CONFLICT(memory_id) DO UPDATE SET embedding=EXCLUDED.embedding,embedding_model=EXCLUDED.embedding_model,created_at=now()`, id, vec, embeddingModel)
+		if err != nil {
+			return Memory{}, fmt.Errorf("save memory embedding: %w", err)
+		}
+	}
+	if err = tx.Commit(); err != nil {
+		return Memory{}, err
+	}
+	return Memory{ID: id, Type: kind, Content: content, Importance: importance, Confidence: 0.9, CreatedAt: created}, nil
+}
+
+func (s *MemoryStore) Search(ctx context.Context, userID, query string, embedding []float64, limit int) ([]Memory, string, error) {
+	if s == nil || s.DB == nil {
+		return nil, "", errors.New("memory store database is unavailable")
+	}
+	if limit < 1 || limit > 20 {
+		limit = 8
+	}
+	var rows *sql.Rows
+	var err error
+	mode := "full_text"
+	if len(embedding) == 1536 {
+		rows, err = s.DB.QueryContext(ctx, `SELECT m.id::text,m.memory_type,m.content,m.importance,m.confidence,m.created_at::text FROM public.ai_memories m JOIN public.ai_memory_embeddings e ON e.memory_id=m.id
+ WHERE m.user_id=$1 AND m.status='active' AND (m.expires_at IS NULL OR m.expires_at>now()) ORDER BY e.embedding <=> $2::vector LIMIT $3`, userID, vectorLiteral(embedding), limit)
+		mode = "pgvector"
+	}
+	if len(embedding) != 1536 || err != nil {
+		rows, err = s.DB.QueryContext(ctx, `SELECT id::text,memory_type,content,importance,confidence,created_at::text FROM public.ai_memories
+ WHERE user_id=$1 AND status='active' AND (expires_at IS NULL OR expires_at>now()) AND to_tsvector('simple',content) @@ plainto_tsquery('simple',$2)
+ ORDER BY importance DESC,updated_at DESC LIMIT $3`, userID, query, limit)
+		mode = "full_text"
+	}
+	if err != nil {
+		return nil, mode, fmt.Errorf("retrieve AI memories: %w", err)
+	}
+	out := []Memory{}
+	readRows := func(rs *sql.Rows) ([]Memory, error) {
+		defer rs.Close()
+		values := []Memory{}
+		for rs.Next() {
+			var m Memory
+			if err := rs.Scan(&m.ID, &m.Type, &m.Content, &m.Importance, &m.Confidence, &m.CreatedAt); err != nil {
+				return nil, err
+			}
+			values = append(values, m)
+		}
+		return values, rs.Err()
+	}
+	out, err = readRows(rows)
+	if err != nil {
+		return nil, mode, err
+	}
+	if len(out) == 0 && mode == "pgvector" {
+		rows, err = s.DB.QueryContext(ctx, `SELECT id::text,memory_type,content,importance,confidence,created_at::text FROM public.ai_memories
+ WHERE user_id=$1 AND status='active' AND (expires_at IS NULL OR expires_at>now()) AND to_tsvector('simple',content) @@ plainto_tsquery('simple',$2)
+ ORDER BY importance DESC,updated_at DESC LIMIT $3`, userID, query, limit)
+		if err != nil {
+			return nil, "full_text", fmt.Errorf("retrieve AI memories by full text: %w", err)
+		}
+		out, err = readRows(rows)
+		mode = "hybrid_fallback"
+		if err != nil {
+			return nil, mode, err
+		}
+	}
+	return out, mode, nil
+}
+
+func vectorLiteral(v []float64) string {
+	b, _ := json.Marshal(v)
+	return strings.ReplaceAll(strings.ReplaceAll(string(b), " ", ""), "\"", "")
+}
+func normalizeMemoryKey(s string) string { s = strings.ToLower(strings.TrimSpace(s)); return s }
+
+func (s *MemoryStore) List(ctx context.Context, userID string, limit int) ([]Memory, error) {
+	if s == nil || s.DB == nil {
+		return nil, errors.New("memory store database is unavailable")
+	}
+	if limit < 1 || limit > 200 {
+		limit = 100
+	}
+	rows, err := s.DB.QueryContext(ctx, `SELECT id::text,memory_type,content,importance,confidence,created_at::text FROM public.ai_memories WHERE user_id=$1 AND status='active' ORDER BY importance DESC,updated_at DESC LIMIT $2`, userID, limit)
+	if err != nil {
+		return nil, fmt.Errorf("list AI memories: %w", err)
+	}
+	defer rows.Close()
+	out := []Memory{}
+	for rows.Next() {
+		var m Memory
+		if err := rows.Scan(&m.ID, &m.Type, &m.Content, &m.Importance, &m.Confidence, &m.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+
+func (s *MemoryStore) Delete(ctx context.Context, userID, memoryID string) error {
+	if s == nil || s.DB == nil {
+		return errors.New("memory store database is unavailable")
+	}
+	result, err := s.DB.ExecContext(ctx, `UPDATE public.ai_memories SET status='archived',updated_at=now() WHERE id=$1::uuid AND user_id=$2 AND status='active'`, memoryID, userID)
+	if err != nil {
+		return fmt.Errorf("archive AI memory: %w", err)
+	}
+	n, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return sql.ErrNoRows
+	}
+	return nil
+}
+
+func (s *MemoryStore) RecordRetrieval(ctx context.Context, userID, conversationID, query, mode string, memories []Memory) error {
+	if s == nil || s.DB == nil {
+		return errors.New("memory store database is unavailable")
+	}
+	ids := make([]string, 0, len(memories))
+	for _, m := range memories {
+		ids = append(ids, m.ID)
+	}
+	raw, _ := json.Marshal(ids)
+	_, err := s.DB.ExecContext(ctx, `INSERT INTO public.ai_retrieval_audit(user_id,conversation_id,query_text,result_memory_ids,retrieval_mode)
+	VALUES($1,NULLIF($2,'')::uuid,$3,ARRAY(SELECT jsonb_array_elements_text($4::jsonb)::uuid),$5)`, userID, conversationID, query, string(raw), mode)
+	if err != nil {
+		return fmt.Errorf("record AI retrieval: %w", err)
+	}
+	return nil
+}

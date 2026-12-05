@@ -20,6 +20,7 @@ type Config struct {
 	TimeoutSeconds    int           `json:"timeout_seconds,omitempty"`
 	Proxy             string        `json:"proxy,omitempty"`
 	SystemInstruction string        `json:"-"`
+	EmbeddingModel    string        `json:"embedding_model,omitempty"`
 	Enabled           bool          `json:"-"`
 }
 
@@ -46,7 +47,9 @@ func (c Config) EffectiveTimeout() time.Duration {
 	if c.TimeoutSeconds > 0 {
 		return time.Duration(c.TimeoutSeconds) * time.Second
 	}
-	return 45 * time.Second
+	// Zero means no AI-specific deadline. The caller's context remains the
+	// sole authority for cancellation; defaults belong in DefaultConfig.
+	return 0
 }
 
 func (c Config) IsEnabled() bool {

@@ -188,6 +188,9 @@ func Load() (Config, error) {
 	if v := strings.TrimSpace(os.Getenv("LLM_PROXY")); v != "" {
 		cfg.LLM.Proxy = v
 	}
+	if v := strings.TrimSpace(os.Getenv("LLM_EMBEDDING_MODEL")); v != "" {
+		cfg.LLM.EmbeddingModel = v
+	}
 	if v := strings.TrimSpace(os.Getenv("OPENROUTER_API_KEY")); v != "" {
 		cfg.LLM.APIKey = v
 	}

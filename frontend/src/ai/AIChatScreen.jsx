@@ -8,22 +8,11 @@ const WELCOME = {
 };
 
 
-function buildRequestHistory(messages) {
-    const recent = messages.slice(1).slice(-24);
-    const selected = [];
-    let totalChars = 0;
-    for (let index = recent.length - 1; index >= 0; index -= 1) {
-        const message = recent[index];
-        const size = Array.from(message.content).length;
-        if (selected.length > 0 && totalChars + size > 32000) break;
-        selected.unshift(message);
-        totalChars += size;
-    }
-    return selected;
-}
-
 export default function AIChatScreen() {
     const [messages, setMessages] = useState([WELCOME]);
+    const [conversationId, setConversationId] = useState(() => window.localStorage.getItem("sisflow.ai.conversation_id") || "");
+    const [conversations, setConversations] = useState([]);
+    const [role, setRole] = useState("curator");
     const [draft, setDraft] = useState("");
     const [status, setStatus] = useState({ loading: true, enabled: false, provider: "", model: "" });
     const [sending, setSending] = useState(false);
@@ -34,12 +23,23 @@ export default function AIChatScreen() {
     useEffect(() => {
         let active = true;
         apiFetch("/api/v1/ai/status")
-            .then((result) => {
-                if (active) setStatus({ loading: false, ...result });
+            .then((result) => { if (active) setStatus({ loading: false, ...result }); })
+            .catch(() => { if (active) setStatus({ loading: false, enabled: false, provider: "", model: "" }); });
+        apiFetch("/api/v1/ai/conversations")
+            .then(async (history) => {
+                if (!active) return;
+                const items = history.conversations || [];
+                setConversations(items);
+                let selected = conversationId;
+                if (!selected && items.length) selected = items[0].id;
+                if (selected) {
+                    try {
+                        const data = await apiFetch(`/api/v1/ai/conversations/${selected}`);
+                        if (active) { setConversationId(selected); window.localStorage.setItem("sisflow.ai.conversation_id", selected); setMessages(data.messages?.length ? data.messages : [WELCOME]); setRole(data.conversation?.role || "curator"); }
+                    } catch { if (active) { setConversationId(""); window.localStorage.removeItem("sisflow.ai.conversation_id"); } }
+                }
             })
-            .catch(() => {
-                if (active) setStatus({ loading: false, enabled: false, provider: "", model: "" });
-            });
+            .catch(() => { if (active) setConversations([]); });
         return () => { active = false; };
     }, []);
 
@@ -60,10 +60,15 @@ export default function AIChatScreen() {
         try {
             const result = await apiFetch("/api/v1/ai/chat", {
                 method: "POST",
-                json: { messages: buildRequestHistory(nextMessages) },
+                json: { messages: [{ role: "user", content }], conversation_id: conversationId, role },
             });
+            setConversationId(result.conversation_id || conversationId);
+            if (result.conversation_id) window.localStorage.setItem("sisflow.ai.conversation_id", result.conversation_id);
             setMessages((current) => [...current, { role: "assistant", content: result.message }]);
+            apiFetch("/api/v1/ai/conversations").then((data) => setConversations(data.conversations || [])).catch(() => {});
         } catch (requestError) {
+            const failedConversationId = requestError.body?.conversation_id;
+            if (failedConversationId) { setConversationId(failedConversationId); window.localStorage.setItem("sisflow.ai.conversation_id", failedConversationId); }
             setError(requestError.message || "Не удалось получить ответ от ИИ.");
         } finally {
             setSending(false);
@@ -99,6 +104,9 @@ export default function AIChatScreen() {
                 </div>
             )}
 
+            {conversations.length > 0 && <nav className="ai-chat__history" aria-label="История диалогов">
+                {conversations.slice(0, 12).map((item) => <button type="button" key={item.id} className={item.id === conversationId ? "is-active" : ""} onClick={async () => { if (sending) return; try { const data = await apiFetch(`/api/v1/ai/conversations/${item.id}`); setConversationId(item.id); window.localStorage.setItem("sisflow.ai.conversation_id", item.id); setMessages(data.messages?.length ? data.messages : [WELCOME]); setRole(data.conversation?.role || "curator"); setError(""); } catch (e) { setError(e.message || "Не удалось открыть диалог."); } }}>{item.title || "Новый диалог"}</button>)}
+            </nav>}
             <div className="ai-chat__conversation" aria-live="polite">
                 {messages.map((message, index) => (
                     <article className={`ai-chat__message ai-chat__message--${message.role}`} key={`${index}-${message.role}`}>
@@ -134,7 +142,7 @@ export default function AIChatScreen() {
                 </button>
                 <small>Enter — отправить · Shift+Enter — новая строка</small>
             </form>
-            <p className="ai-chat__privacy">На этом первом этапе история диалога хранится только в состоянии открытой страницы. Серверное сохранение и долговременная память будут добавлены отдельными компонентами.</p>
+            <p className="ai-chat__privacy">История диалога сохраняется в SisFlow. Долговременная память пополняется по явной команде «Запомни…».</p>
         </section>
     );
 }

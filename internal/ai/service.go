@@ -42,6 +42,15 @@ func NewService(config Config, provider Provider) *Service {
 
 func (s *Service) Enabled() bool { return s != nil && s.config.IsEnabled() }
 
+// RequestTimeout returns the configured end-to-end AI request timeout.
+// A zero value means that the service does not impose its own deadline.
+func (s *Service) RequestTimeout() time.Duration {
+	if s == nil {
+		return 0
+	}
+	return s.config.EffectiveTimeout()
+}
+
 func (s *Service) PublicStatus() map[string]any {
 	if s == nil {
 		return map[string]any{"enabled": false, "provider": "", "model": ""}
@@ -126,8 +135,17 @@ type chatCompletionsRequest struct {
 
 type chatCompletionsResponse struct {
 	Choices []struct {
-		Message Message `json:"message"`
+		Message struct {
+			Role      string `json:"role"`
+			Content   string `json:"content"`
+			Reasoning string `json:"reasoning"`
+		} `json:"message"`
+		FinishReason string `json:"finish_reason"`
 	} `json:"choices"`
+	Usage *struct {
+		CompletionTokens int `json:"completion_tokens"`
+		PromptTokens     int `json:"prompt_tokens"`
+	} `json:"usage"`
 	Error *struct {
 		Message string `json:"message"`
 	} `json:"error"`
@@ -140,12 +158,67 @@ func (p *OpenAICompatibleProvider) Chat(ctx context.Context, cfg Config, message
 	}
 	providerMessages = append(providerMessages, messages...)
 
+	initialMaxTokens := cfg.MaxOutputTokens
+	if initialMaxTokens <= 0 {
+		initialMaxTokens = 1024
+	}
+	maxAttempts := 1
+	retryMaxTokens := nextOutputTokenLimit(initialMaxTokens)
+	if retryMaxTokens > initialMaxTokens {
+		maxAttempts = 2
+	}
+
+	for attempt := 1; attempt <= maxAttempts; attempt++ {
+		maxTokens := initialMaxTokens
+		if attempt == 2 {
+			maxTokens = retryMaxTokens
+			log.Printf("[AI][warn] event=ai.model.output_limit_retry model=%q previous_max_tokens=%d retry_max_tokens=%d reason=%q", cfg.Model, initialMaxTokens, retryMaxTokens, "finish_reason=length")
+		}
+
+		answer, finishReason, reasoningPresent, err := p.chatCompletion(ctx, cfg, providerMessages, maxTokens)
+		if err != nil {
+			return "", err
+		}
+		if finishReason == "length" {
+			if attempt < maxAttempts {
+				log.Printf("[AI][warn] event=ai.model.output_truncated model=%q attempt=%d max_tokens=%d reasoning_present=%t retrying=true", cfg.Model, attempt, maxTokens, reasoningPresent)
+				continue
+			}
+			return "", fmt.Errorf("provider response was truncated: finish_reason=length, max_tokens=%d, reasoning_present=%t; increase llm.max_tokens or select a model with a larger output budget", maxTokens, reasoningPresent)
+		}
+		if strings.TrimSpace(answer) == "" {
+			if reasoningPresent {
+				return "", fmt.Errorf("provider returned reasoning without a user-facing answer: finish_reason=%q", finishReason)
+			}
+			return "", fmt.Errorf("provider returned an empty answer: finish_reason=%q", finishReason)
+		}
+		return strings.TrimSpace(answer), nil
+	}
+	return "", errors.New("provider returned no usable answer after output-limit retry")
+}
+
+func nextOutputTokenLimit(current int) int {
+	const maxOutputTokens = 8192
+	if current >= maxOutputTokens {
+		return current
+	}
+	next := current * 3
+	if next < current+512 {
+		next = current + 512
+	}
+	if next > maxOutputTokens {
+		next = maxOutputTokens
+	}
+	return next
+}
+
+func (p *OpenAICompatibleProvider) chatCompletion(ctx context.Context, cfg Config, providerMessages []Message, maxTokens int) (string, string, bool, error) {
 	temperature := cfg.Temperature
 	payload, err := json.Marshal(chatCompletionsRequest{
-		Model: cfg.Model, Messages: providerMessages, MaxTokens: cfg.MaxOutputTokens, Temperature: &temperature,
+		Model: cfg.Model, Messages: providerMessages, MaxTokens: maxTokens, Temperature: &temperature,
 	})
 	if err != nil {
-		return "", fmt.Errorf("encode provider request: %w", err)
+		return "", "", false, fmt.Errorf("encode provider request: %w", err)
 	}
 	baseURL := strings.TrimRight(strings.TrimSpace(cfg.BaseURL), "/")
 	if baseURL == "" {
@@ -153,81 +226,57 @@ func (p *OpenAICompatibleProvider) Chat(ctx context.Context, cfg Config, message
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, baseURL+"/chat/completions", bytes.NewReader(payload))
 	if err != nil {
-		return "", fmt.Errorf("create provider request: %w", err)
+		return "", "", false, fmt.Errorf("create provider request: %w", err)
 	}
 	req.Header.Set("Authorization", "Bearer "+cfg.APIKey)
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
 	requestStarted := time.Now()
-	log.Printf("[AI][debug] event=ai.http.request method=%s url=%q model=%q timeout=%s proxy=%q body=%s", req.Method, req.URL.String(), cfg.Model, cfg.EffectiveTimeout(), safeProxyURL(cfg.Proxy), string(payload))
+	log.Printf("[AI][debug] event=ai.http.request method=%s url=%q model=%q max_tokens=%d timeout=%s proxy=%q body=%s", req.Method, req.URL.String(), cfg.Model, maxTokens, cfg.EffectiveTimeout(), safeProxyURL(cfg.Proxy), string(payload))
 
-	client := p.client
-	copyClient := *client
-	copyClient.Timeout = cfg.EffectiveTimeout()
-	if strings.TrimSpace(cfg.Proxy) != "" {
-		proxyURL, parseErr := url.Parse(cfg.Proxy)
-		if parseErr != nil || proxyURL.Scheme == "" || proxyURL.Host == "" {
-			return "", fmt.Errorf("invalid LLM proxy URL %q", cfg.Proxy)
-		}
-		transport, ok := copyClient.Transport.(*http.Transport)
-		if !ok || transport == nil {
-			transport = http.DefaultTransport.(*http.Transport)
-		}
-		transport = transport.Clone()
-		switch strings.ToLower(proxyURL.Scheme) {
-		case "http", "https":
-			transport.Proxy = http.ProxyURL(proxyURL)
-		case "socks5", "socks5h":
-			if proxyURL.Path != "" && proxyURL.Path != "/" || proxyURL.RawQuery != "" || proxyURL.Fragment != "" {
-				return "", fmt.Errorf("invalid SOCKS5 proxy URL %q: path, query and fragment are not supported", cfg.Proxy)
-			}
-			dialContext, dialErr := newSOCKS5DialContext(proxyURL)
-			if dialErr != nil {
-				return "", fmt.Errorf("configure SOCKS5 proxy: %w", dialErr)
-			}
-			transport.Proxy = nil
-			transport.DialContext = dialContext
-		default:
-			return "", fmt.Errorf("unsupported LLM proxy scheme %q; supported schemes are http, https, socks5 and socks5h", proxyURL.Scheme)
-		}
-		copyClient.Transport = transport
+	client, clientErr := configuredHTTPClient(cfg, p.client)
+	if clientErr != nil {
+		return "", "", false, clientErr
 	}
-	client = &copyClient
 	log.Printf("[AI][info] event=ai.connection.started provider=%q model=%q endpoint=%q proxy=%q", cfg.Provider, cfg.Model, req.URL.Host, safeProxyURL(cfg.Proxy))
 	resp, err := client.Do(req)
 	if err != nil {
 		log.Printf("[AI][error] event=ai.connection.failed provider=%q model=%q endpoint=%q duration=%s error=%q", cfg.Provider, cfg.Model, req.URL.Host, time.Since(requestStarted), err.Error())
 		log.Printf("[AI][error] event=ai.http.transport_failed url=%q duration=%s error=%q", req.URL.String(), time.Since(requestStarted), err.Error())
-		return "", fmt.Errorf("provider request failed: %w", err)
+		return "", "", false, fmt.Errorf("provider request failed: %w", err)
 	}
 	log.Printf("[AI][info] event=ai.connection.success provider=%q model=%q endpoint=%q http_status=%d duration=%s", cfg.Provider, cfg.Model, req.URL.Host, resp.StatusCode, time.Since(requestStarted))
 	defer resp.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
 		log.Printf("[AI][error] event=ai.http.response_read_failed status=%d error=%q", resp.StatusCode, err.Error())
-		return "", fmt.Errorf("read provider response: %w", err)
+		return "", "", false, fmt.Errorf("read provider response: %w", err)
 	}
 	log.Printf("[AI][debug] event=ai.http.response status=%d duration=%s headers=%v body=%s", resp.StatusCode, time.Since(requestStarted), resp.Header, string(body))
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		var providerErr chatCompletionsResponse
 		if json.Unmarshal(body, &providerErr) == nil && providerErr.Error != nil && strings.TrimSpace(providerErr.Error.Message) != "" {
-			return "", fmt.Errorf("provider returned HTTP %d: %s", resp.StatusCode, providerErr.Error.Message)
+			return "", "", false, fmt.Errorf("provider returned HTTP %d: %s", resp.StatusCode, providerErr.Error.Message)
 		}
-		return "", fmt.Errorf("provider returned HTTP %d", resp.StatusCode)
+		return "", "", false, fmt.Errorf("provider returned HTTP %d", resp.StatusCode)
 	}
 	var result chatCompletionsResponse
 	if err := json.Unmarshal(body, &result); err != nil {
 		log.Printf("[AI][error] event=ai.http.decode_failed error=%q body=%s", err.Error(), string(body))
-		return "", fmt.Errorf("decode provider response: %w", err)
+		return "", "", false, fmt.Errorf("decode provider response: %w", err)
 	}
 	if len(result.Choices) == 0 {
-		return "", errors.New("provider returned no choices")
+		return "", "", false, errors.New("provider returned no choices")
 	}
-	answer := strings.TrimSpace(result.Choices[0].Message.Content)
-	if answer == "" {
-		return "", errors.New("provider returned an empty answer")
+	choice := result.Choices[0]
+	answer := strings.TrimSpace(choice.Message.Content)
+	reasoningPresent := strings.TrimSpace(choice.Message.Reasoning) != ""
+	completionTokens := 0
+	if result.Usage != nil {
+		completionTokens = result.Usage.CompletionTokens
 	}
-	return answer, nil
+	log.Printf("[AI][info] event=ai.model.completion_metadata model=%q finish_reason=%q content_bytes=%d reasoning_present=%t completion_tokens=%d max_tokens=%d", cfg.Model, choice.FinishReason, len(answer), reasoningPresent, completionTokens, maxTokens)
+	return answer, strings.TrimSpace(choice.FinishReason), reasoningPresent, nil
 }
 
 // newSOCKS5DialContext creates a SOCKS5 CONNECT dialer. Domain names are sent
@@ -406,7 +455,106 @@ func DefaultConfig() Config {
 		BaseURL:           "https://openrouter.ai/api/v1",
 		Temperature:       0.7,
 		MaxOutputTokens:   500,
-		TimeoutSeconds:    45,
+		TimeoutSeconds:    180,
 		SystemInstruction: "Ты — AI-куратор SisFlow. Общайся уважительно, ясно и доброжелательно. Отвечай на вопрос пользователя, не выдумывай сведения о платформе и не утверждай, что выполнял действия, которых не выполнял. Если контекста недостаточно, прямо скажи об этом и уточни необходимое.",
 	}
+}
+
+func configuredHTTPClient(cfg Config, base *http.Client) (*http.Client, error) {
+	if base == nil {
+		base = &http.Client{}
+	}
+	copyClient := *base
+	copyClient.Timeout = 0
+	if strings.TrimSpace(cfg.Proxy) != "" {
+		proxyURL, err := url.Parse(cfg.Proxy)
+		if err != nil || proxyURL.Scheme == "" || proxyURL.Host == "" {
+			return nil, fmt.Errorf("invalid LLM proxy URL %q", safeProxyURL(cfg.Proxy))
+		}
+		transport, ok := copyClient.Transport.(*http.Transport)
+		if !ok || transport == nil {
+			transport = http.DefaultTransport.(*http.Transport)
+		}
+		transport = transport.Clone()
+		switch strings.ToLower(proxyURL.Scheme) {
+		case "http", "https":
+			transport.Proxy = http.ProxyURL(proxyURL)
+		case "socks5", "socks5h":
+			if proxyURL.Path != "" && proxyURL.Path != "/" || proxyURL.RawQuery != "" || proxyURL.Fragment != "" {
+				return nil, fmt.Errorf("invalid SOCKS5 proxy URL %q", safeProxyURL(cfg.Proxy))
+			}
+			dial, err := newSOCKS5DialContext(proxyURL)
+			if err != nil {
+				return nil, fmt.Errorf("configure SOCKS5 proxy: %w", err)
+			}
+			transport.Proxy = nil
+			transport.DialContext = dial
+		default:
+			return nil, fmt.Errorf("unsupported LLM proxy scheme %q", proxyURL.Scheme)
+		}
+		copyClient.Transport = transport
+	}
+	return &copyClient, nil
+}
+
+// Embed returns an embedding from the configured OpenAI-compatible endpoint.
+// The database migration currently uses 1536-dimensional vectors.
+func (s *Service) Embed(ctx context.Context, input string) ([]float64, string, error) {
+	if !s.Enabled() {
+		return nil, "", ErrNotConfigured
+	}
+	model := strings.TrimSpace(s.config.EmbeddingModel)
+	if model == "" {
+		return nil, "", errors.New("embedding model is not configured; pgvector retrieval is disabled")
+	}
+	baseURL := strings.TrimRight(strings.TrimSpace(s.config.BaseURL), "/")
+	if baseURL == "" {
+		baseURL = "https://api.openai.com/v1"
+	}
+	body, _ := json.Marshal(map[string]any{"model": model, "input": input})
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, baseURL+"/embeddings", bytes.NewReader(body))
+	if err != nil {
+		return nil, "", err
+	}
+	req.Header.Set("Authorization", "Bearer "+s.config.APIKey)
+	req.Header.Set("Content-Type", "application/json")
+	baseClient := s.providerHTTPClient()
+	client, clientErr := configuredHTTPClient(s.config, baseClient)
+	if clientErr != nil {
+		return nil, "", clientErr
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, "", fmt.Errorf("embedding request: %w", err)
+	}
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	if err != nil {
+		return nil, "", err
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, "", fmt.Errorf("embedding provider HTTP %d: %s", resp.StatusCode, string(raw))
+	}
+	var result struct {
+		Data []struct {
+			Embedding []float64 `json:"embedding"`
+		} `json:"data"`
+		Error *struct {
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal(raw, &result); err != nil {
+		return nil, "", fmt.Errorf("decode embedding response: %w", err)
+	}
+	if len(result.Data) == 0 || len(result.Data[0].Embedding) != 1536 {
+		return nil, "", fmt.Errorf("embedding dimension mismatch: expected 1536")
+	}
+	return result.Data[0].Embedding, model, nil
+}
+
+func (s *Service) providerHTTPClient() *http.Client {
+	if p, ok := s.provider.(*OpenAICompatibleProvider); ok && p.client != nil {
+		return p.client
+	}
+	return &http.Client{}
 }

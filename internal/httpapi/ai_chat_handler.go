@@ -2,13 +2,14 @@ package httpapi
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"net/http"
 	"strings"
-	"time"
 
 	"github.com/sisflow/learning-module/internal/ai"
 )
@@ -23,10 +24,14 @@ const (
 type AIChatHandler struct {
 	Service        *ai.Service
 	ContextBuilder *ai.ContextBuilder
+	Conversations  *ai.ConversationStore
+	Memories       *ai.MemoryStore
 }
 
 type aiChatRequest struct {
-	Messages []ai.Message `json:"messages"`
+	Messages       []ai.Message `json:"messages"`
+	ConversationID string       `json:"conversation_id,omitempty"`
+	Role           string       `json:"role,omitempty"`
 }
 
 func (h *AIChatHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -36,6 +41,18 @@ func (h *AIChatHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.URL.Path == "/api/v1/ai/chat" {
 		h.chat(w, r)
+		return
+	}
+	if r.URL.Path == "/api/v1/ai/conversations" {
+		h.conversations(w, r)
+		return
+	}
+	if r.URL.Path == "/api/v1/ai/memories" {
+		h.memories(w, r)
+		return
+	}
+	if strings.HasPrefix(r.URL.Path, "/api/v1/ai/conversations/") {
+		h.conversation(w, r)
 		return
 	}
 	http.NotFound(w, r)
@@ -82,33 +99,225 @@ func (h *AIChatHandler) chat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	ctx, cancel := context.WithTimeout(r.Context(), 50*time.Second)
+	ctx := r.Context()
+	cancel := func() {}
+	if timeout := h.Service.RequestTimeout(); timeout > 0 {
+		ctx, cancel = context.WithTimeout(ctx, timeout)
+	}
 	defer cancel()
-	messages := input.Messages
+	const userID = "local-user"
+	conversationID := strings.TrimSpace(input.ConversationID)
+	activeRole := "curator"
+	latestMessageID := int64(0)
+	var messages []ai.Message
+	if h.Conversations != nil {
+		var conversation ai.Conversation
+		var storeErr error
+		if conversationID == "" {
+			conversation, storeErr = h.Conversations.Create(ctx, userID, input.Role)
+			conversationID = conversation.ID
+		} else {
+			conversation, storeErr = h.Conversations.Get(ctx, userID, conversationID)
+			if storeErr == nil && strings.TrimSpace(input.Role) != "" {
+				conversation.Role, storeErr = h.Conversations.SetRole(ctx, userID, conversationID, input.Role)
+			}
+		}
+		if storeErr != nil {
+			log.Printf("[AI][error] event=ai.conversation.resolve_failed error=%q", storeErr)
+			writeAIError(w, http.StatusInternalServerError, "Не удалось открыть диалог.")
+			return
+		}
+		activeRole = conversation.Role
+		latest := input.Messages[len(input.Messages)-1]
+		if latest.Role != "user" {
+			writeAIError(w, http.StatusBadRequest, "Последнее сообщение должно быть от пользователя.")
+			return
+		}
+		stored, appendErr := h.Conversations.Append(ctx, conversationID, "user", latest.Content, map[string]any{"role": conversation.Role})
+		if appendErr != nil {
+			log.Printf("[AI][error] event=ai.conversation.message_save_failed error=%q", appendErr)
+			writeAIError(w, http.StatusInternalServerError, "Не удалось сохранить сообщение.")
+			return
+		}
+		latestMessageID = stored.ID
+		messages, storeErr = h.Conversations.History(ctx, conversationID, maxAIHistoryItems)
+		if storeErr != nil {
+			log.Printf("[AI][error] event=ai.conversation.history_failed error=%q", storeErr)
+			writeAIError(w, http.StatusInternalServerError, "Не удалось загрузить историю диалога.")
+			return
+		}
+	} else {
+		messages = input.Messages
+	}
+
+	messages = append([]ai.Message{{Role: "system", Content: roleInstruction(activeRole)}}, messages...)
+	if h.Memories != nil {
+		latest := messages[len(messages)-1].Content
+		if kind, memoryText, ok := explicitMemoryRequest(latest); ok {
+			var vector []float64
+			var embeddingModel string
+			if v, m, embedErr := h.Service.Embed(ctx, memoryText); embedErr == nil {
+				vector, embeddingModel = v, m
+			} else {
+				log.Printf("[AI][warn] event=ai.memory.embedding_unavailable error=%q", embedErr)
+			}
+			saved, saveErr := h.Memories.Save(ctx, userID, kind, memoryText, conversationID, latestMessageID, 4, vector, embeddingModel)
+			if saveErr != nil {
+				log.Printf("[AI][warn] event=ai.memory.save_failed error=%q", saveErr)
+			} else {
+				log.Printf("[AI][info] event=ai.memory.saved memory_id=%q type=%q", saved.ID, saved.Type)
+			}
+		}
+		query := messages[len(messages)-1].Content
+		vector, _, embedErr := h.Service.Embed(ctx, query)
+		if embedErr != nil {
+			log.Printf("[AI][debug] event=ai.retrieval.embedding_unavailable error=%q", embedErr)
+		}
+		found, mode, retrieveErr := h.Memories.Search(ctx, userID, query, vector, 8)
+		if retrieveErr == nil {
+			if auditErr := h.Memories.RecordRetrieval(ctx, userID, conversationID, query, mode, found); auditErr != nil {
+				log.Printf("[AI][warn] event=ai.retrieval.audit_failed error=%q", auditErr)
+			}
+		}
+		if retrieveErr != nil {
+			log.Printf("[AI][warn] event=ai.retrieval.failed error=%q", retrieveErr)
+		} else if len(found) > 0 {
+			var b strings.Builder
+			b.WriteString("РЕЛЕВАНТНАЯ ДОЛГОВРЕМЕННАЯ ПАМЯТЬ (используй только если относится к вопросу):\n")
+			for _, m := range found {
+				fmt.Fprintf(&b, "- [%s] %s\n", m.Type, m.Content)
+			}
+			messages = append([]ai.Message{{Role: "system", Content: b.String()}}, messages...)
+			log.Printf("[AI][info] event=ai.retrieval.completed mode=%s results=%d", mode, len(found))
+		}
+	}
 	if h.ContextBuilder != nil {
-		contextText, contextErr := h.ContextBuilder.Build(ctx, "local-user")
+		contextText, contextErr := h.ContextBuilder.Build(ctx, userID)
 		if contextErr != nil {
-			// Context is an enrichment layer: a context-source failure must not
-			// take down the already-working AI Gateway.
 			log.Printf("[AI][warn] event=ai.context.build_failed error=%q", contextErr.Error())
 		} else if strings.TrimSpace(contextText) != "" {
 			messages = append([]ai.Message{{Role: "system", Content: contextText}}, messages...)
 		}
 	}
+
 	answer, usedModel, err := h.Service.ChatWithModel(ctx, messages)
 	if err != nil {
 		if errors.Is(err, ai.ErrNotConfigured) {
 			writeAIError(w, http.StatusServiceUnavailable, "Внешний ИИ не настроен.")
 			return
 		}
-		writeAIError(w, http.StatusBadGateway, "Не удалось получить ответ от внешнего ИИ. Проверьте настройки провайдера и повторите попытку.")
+		writeAIChatError(w, http.StatusBadGateway, "Не удалось получить ответ от внешнего ИИ. Проверьте настройки провайдера и повторите попытку.", conversationID)
 		return
 	}
-	writeAIJSON(w, http.StatusOK, map[string]string{
-		"message":  answer,
-		"provider": h.Service.PublicStatus()["provider"].(string),
-		"model":    usedModel,
-	})
+	if h.Conversations != nil {
+		if _, saveErr := h.Conversations.Append(ctx, conversationID, "assistant", answer, map[string]any{"provider": h.Service.PublicStatus()["provider"], "model": usedModel}); saveErr != nil {
+			log.Printf("[AI][error] event=ai.conversation.assistant_save_failed error=%q", saveErr)
+		}
+	}
+	writeAIJSON(w, http.StatusOK, map[string]string{"message": answer, "provider": h.Service.PublicStatus()["provider"].(string), "model": usedModel, "conversation_id": conversationID})
+}
+
+func (h *AIChatHandler) conversations(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		w.Header().Set("Allow", http.MethodGet)
+		writeAIError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	if h.Conversations == nil {
+		writeAIJSON(w, http.StatusOK, map[string]any{"conversations": []any{}})
+		return
+	}
+	items, err := h.Conversations.List(r.Context(), "local-user", 50)
+	if err != nil {
+		writeAIError(w, http.StatusInternalServerError, "Не удалось получить список диалогов.")
+		return
+	}
+	writeAIJSON(w, http.StatusOK, map[string]any{"conversations": items})
+}
+func (h *AIChatHandler) memories(w http.ResponseWriter, r *http.Request) {
+	if h.Memories == nil {
+		writeAIError(w, http.StatusServiceUnavailable, "Хранилище памяти не подключено.")
+		return
+	}
+	switch r.Method {
+	case http.MethodGet:
+		items, err := h.Memories.List(r.Context(), "local-user", 200)
+		if err != nil {
+			writeAIError(w, http.StatusInternalServerError, "Не удалось получить память.")
+			return
+		}
+		writeAIJSON(w, http.StatusOK, map[string]any{"memories": items})
+	case http.MethodDelete:
+		id := strings.TrimSpace(r.URL.Query().Get("id"))
+		if id == "" {
+			writeAIError(w, http.StatusBadRequest, "memory id is required")
+			return
+		}
+		err := h.Memories.Delete(r.Context(), "local-user", id)
+		if errors.Is(err, sql.ErrNoRows) {
+			writeAIError(w, http.StatusNotFound, "Запись памяти не найдена.")
+			return
+		}
+		if err != nil {
+			writeAIError(w, http.StatusInternalServerError, "Не удалось удалить запись памяти.")
+			return
+		}
+		writeAIJSON(w, http.StatusOK, map[string]bool{"deleted": true})
+	default:
+		w.Header().Set("Allow", "GET, DELETE")
+		writeAIError(w, http.StatusMethodNotAllowed, "method not allowed")
+	}
+}
+
+func (h *AIChatHandler) conversation(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		w.Header().Set("Allow", http.MethodGet)
+		writeAIError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	if h.Conversations == nil {
+		writeAIError(w, http.StatusNotFound, "Диалог не найден.")
+		return
+	}
+	id := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/v1/ai/conversations/"), "/")
+	c, err := h.Conversations.Get(r.Context(), "local-user", id)
+	if err != nil {
+		writeAIError(w, http.StatusNotFound, "Диалог не найден.")
+		return
+	}
+	msgs, err := h.Conversations.History(r.Context(), id, 100)
+	if err != nil {
+		writeAIError(w, http.StatusInternalServerError, "Не удалось загрузить диалог.")
+		return
+	}
+	writeAIJSON(w, http.StatusOK, map[string]any{"conversation": c, "messages": msgs})
+}
+func roleInstruction(role string) string {
+	switch role {
+	case "trainer":
+		return "АКТИВНАЯ РОЛЬ: ТРЕНЕР. Обучай последовательно, объясняй понятия и проверяй понимание. Опирайся на учебные данные SisFlow; не подменяй факты догадками."
+	case "psychologist":
+		return "АКТИВНАЯ РОЛЬ: ПСИХОЛОГ. Веди бережный поддерживающий разговор, помогай исследовать переживания и формулировать мысли. Не ставь диагнозы и не выдавай предположения за факты."
+	case "owner":
+		return "АКТИВНАЯ РОЛЬ: ХОЗЯИН. Следуй явно поставленной задаче и предоставленным полномочиям. Не заявляй о выполнении действий, если они фактически не выполнены."
+	default:
+		return "АКТИВНАЯ РОЛЬ: КУРАТОР. Помогай ориентироваться в SisFlow, анализируй прогресс и связывай обучение, цели и историю взаимодействия."
+	}
+}
+
+func explicitMemoryRequest(text string) (string, string, bool) {
+	t := strings.TrimSpace(text)
+	lower := strings.ToLower(t)
+	prefixes := []struct{ p, k string }{{"запомни, что ", "fact"}, {"запомни что ", "fact"}, {"запомни: ", "fact"}, {"моя цель — ", "goal"}, {"моя цель - ", "goal"}, {"моя цель: ", "goal"}, {"я предпочитаю ", "preference"}, {"мне нравится ", "preference"}, {"мы договорились, что ", "agreement"}, {"мы договорились что ", "agreement"}}
+	for _, x := range prefixes {
+		if strings.HasPrefix(lower, x.p) {
+			v := strings.TrimSpace(t[len(x.p):])
+			if len([]rune(v)) >= 8 {
+				return x.k, v, true
+			}
+		}
+	}
+	return "", "", false
 }
 
 func validateAIConversation(messages []ai.Message) error {
@@ -133,6 +342,14 @@ func validateAIConversation(messages []ai.Message) error {
 		}
 	}
 	return nil
+}
+
+func writeAIChatError(w http.ResponseWriter, status int, message, conversationID string) {
+	body := map[string]string{"error": message}
+	if conversationID != "" {
+		body["conversation_id"] = conversationID
+	}
+	writeAIJSON(w, status, body)
 }
 
 func writeAIJSON(w http.ResponseWriter, status int, value any) {
