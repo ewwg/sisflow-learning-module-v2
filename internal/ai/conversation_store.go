@@ -146,12 +146,7 @@ func (s *ConversationStore) History(ctx context.Context, conversationID string, 
 }
 
 func normalizeRole(role string) string {
-	switch strings.ToLower(strings.TrimSpace(role)) {
-	case "trainer", "psychologist", "owner":
-		return strings.ToLower(strings.TrimSpace(role))
-	default:
-		return "curator"
-	}
+	return string(NewRoleEngine().Resolve(role, string(RoleCurator)).ID)
 }
 func estimateTokens(s string) int { return (len([]rune(s)) + 3) / 4 }
 

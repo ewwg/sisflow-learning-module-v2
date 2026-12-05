@@ -27,15 +27,20 @@ type ContextBuilder struct {
 }
 
 type contextSnapshot struct {
-	GeneratedAt time.Time        `json:"generated_at"`
-	UserID      string           `json:"user_id"`
-	Progress    contextProgress  `json:"progress"`
-	Courses     []contextCourse  `json:"courses,omitempty"`
-	Curriculum  []contextModule  `json:"canonical_curriculum,omitempty"`
-	Skills      []contextSkill   `json:"skill_profiles,omitempty"`
-	Sessions    []contextSession `json:"recent_sessions"`
-	Events      []contextEvent   `json:"recent_events"`
-	Unavailable []string         `json:"unavailable_sources,omitempty"`
+	GeneratedAt      time.Time                `json:"generated_at"`
+	UserID           string                   `json:"user_id"`
+	Progress         contextProgress          `json:"progress"`
+	Courses          []contextCourse          `json:"courses,omitempty"`
+	Curriculum       []contextModule          `json:"canonical_curriculum,omitempty"`
+	Skills           []contextSkill           `json:"skill_profiles,omitempty"`
+	Sessions         []contextSession         `json:"recent_sessions"`
+	Events           []contextEvent           `json:"recent_events"`
+	LearningHistory  contextLearningHistory   `json:"learning_history"`
+	ConceptStates    []contextLearningState   `json:"concept_states,omitempty"`
+	MechanicStates   []contextMechanicState   `json:"concept_mechanic_states,omitempty"`
+	ReviewStates     []contextReviewState     `json:"evidence_review_states,omitempty"`
+	ExerciseEvidence []ExerciseEvidenceRecord `json:"recent_exercise_evidence,omitempty"`
+	Unavailable      []string                 `json:"unavailable_sources,omitempty"`
 }
 
 type contextProgress struct {
@@ -173,13 +178,18 @@ func (b *ContextBuilder) Build(ctx context.Context, userID string) (string, erro
 		userID = defaultContextUserID
 	}
 	snapshot := contextSnapshot{
-		GeneratedAt: time.Now().UTC(),
-		UserID:      userID,
-		Courses:     []contextCourse{},
-		Curriculum:  []contextModule{},
-		Skills:      []contextSkill{},
-		Sessions:    []contextSession{},
-		Events:      []contextEvent{},
+		GeneratedAt:      time.Now().UTC(),
+		UserID:           userID,
+		Courses:          []contextCourse{},
+		Curriculum:       []contextModule{},
+		Skills:           []contextSkill{},
+		Sessions:         []contextSession{},
+		Events:           []contextEvent{},
+		LearningHistory:  contextLearningHistory{ByType: []eventCount{}, Recent: []contextHistoryItem{}},
+		ConceptStates:    []contextLearningState{},
+		MechanicStates:   []contextMechanicState{},
+		ReviewStates:     []contextReviewState{},
+		ExerciseEvidence: []ExerciseEvidenceRecord{},
 	}
 
 	loaders := []struct {
@@ -192,6 +202,11 @@ func (b *ContextBuilder) Build(ctx context.Context, userID string) (string, erro
 		{"user_skill_profiles", b.loadSkills},
 		{"recent_sessions", b.loadSessions},
 		{"telemetry_events", b.loadEvents},
+		{"learning_history", b.loadLearningHistory},
+		{"concept_states", b.loadConceptStates},
+		{"concept_mechanic_states", b.loadMechanicStates},
+		{"evidence_review_states", b.loadReviewStates},
+		{"exercise_evidence", b.loadExerciseEvidence},
 	}
 	for _, loader := range loaders {
 		if err := loader.fn(ctx, userID, &snapshot); err != nil {
@@ -204,7 +219,7 @@ func (b *ContextBuilder) Build(ctx context.Context, userID string) (string, erro
 	if err != nil {
 		return "", err
 	}
-	log.Printf("[AI][info] event=ai.context.built user_id=%q modules=%d courses=%d mapped_skills=%d skill_profiles=%d sessions=%d events=%d unavailable=%q bytes=%d", userID, len(snapshot.Curriculum), len(snapshot.Courses), countMappedSkills(snapshot.Curriculum), len(snapshot.Skills), len(snapshot.Sessions), len(snapshot.Events), snapshot.Unavailable, len(content))
+	log.Printf("[AI][info] event=ai.context.built user_id=%q modules=%d courses=%d mapped_skills=%d skill_profiles=%d sessions=%d events=%d history=%d concept_states=%d mechanic_states=%d review_states=%d exercise_evidence=%d unavailable=%q bytes=%d", userID, len(snapshot.Curriculum), len(snapshot.Courses), countMappedSkills(snapshot.Curriculum), len(snapshot.Skills), len(snapshot.Sessions), len(snapshot.Events), snapshot.LearningHistory.TotalEvents, len(snapshot.ConceptStates), len(snapshot.MechanicStates), len(snapshot.ReviewStates), len(snapshot.ExerciseEvidence), snapshot.Unavailable, len(content))
 	log.Printf("[AI][debug] event=ai.context.snapshot content=%q", content)
 	return content, nil
 }
@@ -437,6 +452,16 @@ func encodeBoundedContext(snapshot contextSnapshot) (string, error) {
 	// Trim only low-priority detail, never cut JSON in the middle of a token.
 	for len(prefix)+len(encoded) > maxContextChars {
 		switch {
+		case len(snapshot.ExerciseEvidence) > 5:
+			snapshot.ExerciseEvidence = snapshot.ExerciseEvidence[:len(snapshot.ExerciseEvidence)-5]
+		case len(snapshot.LearningHistory.Recent) > 5:
+			snapshot.LearningHistory.Recent = snapshot.LearningHistory.Recent[:len(snapshot.LearningHistory.Recent)-5]
+		case len(snapshot.ReviewStates) > 5:
+			snapshot.ReviewStates = snapshot.ReviewStates[:len(snapshot.ReviewStates)-5]
+		case len(snapshot.MechanicStates) > 5:
+			snapshot.MechanicStates = snapshot.MechanicStates[:len(snapshot.MechanicStates)-5]
+		case len(snapshot.ConceptStates) > 5:
+			snapshot.ConceptStates = snapshot.ConceptStates[:len(snapshot.ConceptStates)-5]
 		case len(snapshot.Events) > 5:
 			snapshot.Events = snapshot.Events[:len(snapshot.Events)-5]
 		case len(snapshot.Sessions) > 3:
@@ -496,11 +521,16 @@ func compactTelemetryPayload(raw []byte) json.RawMessage {
 		"exercise_id", "exerciseId", "exercise_type", "step_id", "skill_id", "skill_code",
 		"operation", "action", "result", "correct", "score", "attempt",
 		"attempt_number", "route", "duration_ms", "page", "status", "passed",
+		"answer", "answer_text", "value", "previous_value", "next_value", "answer_changes",
+		"interaction_type", "interaction_index", "element_id", "elementId", "task_id",
+		"task_instance_id", "client_attempt_id", "clientAttemptId", "attempt_id", "attemptId",
+		"optionId", "basis", "partialCredit", "whyWrong", "successMessage",
+		"first_response_time_ms", "time_spent_sec", "occurred_at", "context", "source",
 	}
 	compact := make(map[string]any)
 	for _, key := range allowed {
 		if value, exists := source[key]; exists {
-			compact[key] = value
+			compact[key] = boundTelemetryValue(value, 0)
 		}
 	}
 	if len(compact) == 0 {
@@ -528,4 +558,46 @@ func countMappedSkills(modules []contextModule) int {
 		}
 	}
 	return count
+}
+
+// boundTelemetryValue preserves answer shape while preventing a single
+// malformed or unusually large interaction payload from consuming the context.
+func boundTelemetryValue(value any, depth int) any {
+	if depth >= 4 {
+		return "[depth-limited]"
+	}
+	switch typed := value.(type) {
+	case string:
+		if len(typed) > 2000 {
+			return typed[:2000] + "…[truncated]"
+		}
+		return typed
+	case []any:
+		limit := len(typed)
+		if limit > 40 {
+			limit = 40
+		}
+		result := make([]any, 0, limit)
+		for _, item := range typed[:limit] {
+			result = append(result, boundTelemetryValue(item, depth+1))
+		}
+		if len(typed) > limit {
+			result = append(result, "…[truncated]")
+		}
+		return result
+	case map[string]any:
+		result := make(map[string]any)
+		count := 0
+		for key, item := range typed {
+			if count >= 40 {
+				result["_truncated"] = true
+				break
+			}
+			result[key] = boundTelemetryValue(item, depth+1)
+			count++
+		}
+		return result
+	default:
+		return value
+	}
 }

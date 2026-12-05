@@ -257,7 +257,7 @@ func main() {
 
 	mux := http.NewServeMux()
 	aiService := ai.NewService(cfg.LLM, nil)
-	aiHandler := &httpapi.AIChatHandler{Service: aiService, ContextBuilder: &ai.ContextBuilder{DB: db}}
+	aiHandler := &httpapi.AIChatHandler{Service: aiService, ContextBuilder: &ai.ContextBuilder{DB: db}, DataAccess: &ai.DataAccess{DB: db}}
 	if db != nil {
 		aiHandler.Conversations = &ai.ConversationStore{DB: db}
 		aiHandler.Memories = &ai.MemoryStore{DB: db}

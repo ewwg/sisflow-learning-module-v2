@@ -78,17 +78,15 @@ func (s *MemoryStore) Search(ctx context.Context, userID, query string, embeddin
 	}
 	var rows *sql.Rows
 	var err error
-	mode := "full_text"
+	mode := "full_text_russian_or"
 	if len(embedding) == 1536 {
 		rows, err = s.DB.QueryContext(ctx, `SELECT m.id::text,m.memory_type,m.content,m.importance,m.confidence,m.created_at::text FROM public.ai_memories m JOIN public.ai_memory_embeddings e ON e.memory_id=m.id
  WHERE m.user_id=$1 AND m.status='active' AND (m.expires_at IS NULL OR m.expires_at>now()) ORDER BY e.embedding <=> $2::vector LIMIT $3`, userID, vectorLiteral(embedding), limit)
 		mode = "pgvector"
 	}
 	if len(embedding) != 1536 || err != nil {
-		rows, err = s.DB.QueryContext(ctx, `SELECT id::text,memory_type,content,importance,confidence,created_at::text FROM public.ai_memories
- WHERE user_id=$1 AND status='active' AND (expires_at IS NULL OR expires_at>now()) AND to_tsvector('simple',content) @@ plainto_tsquery('simple',$2)
- ORDER BY importance DESC,updated_at DESC LIMIT $3`, userID, query, limit)
-		mode = "full_text"
+		rows, err = searchMemoriesFullText(ctx, s.DB, userID, query, limit, "russian")
+		mode = "full_text_russian_or"
 	}
 	if err != nil {
 		return nil, mode, fmt.Errorf("retrieve AI memories: %w", err)
@@ -111,19 +109,43 @@ func (s *MemoryStore) Search(ctx context.Context, userID, query string, embeddin
 		return nil, mode, err
 	}
 	if len(out) == 0 && mode == "pgvector" {
-		rows, err = s.DB.QueryContext(ctx, `SELECT id::text,memory_type,content,importance,confidence,created_at::text FROM public.ai_memories
- WHERE user_id=$1 AND status='active' AND (expires_at IS NULL OR expires_at>now()) AND to_tsvector('simple',content) @@ plainto_tsquery('simple',$2)
- ORDER BY importance DESC,updated_at DESC LIMIT $3`, userID, query, limit)
+		rows, err = searchMemoriesFullText(ctx, s.DB, userID, query, limit, "russian")
 		if err != nil {
-			return nil, "full_text", fmt.Errorf("retrieve AI memories by full text: %w", err)
+			return nil, "full_text_russian_or", fmt.Errorf("retrieve AI memories by Russian full text: %w", err)
 		}
 		out, err = readRows(rows)
-		mode = "hybrid_fallback"
+		mode = "hybrid_fallback_russian_or"
 		if err != nil {
 			return nil, mode, err
 		}
 	}
 	return out, mode, nil
+}
+
+// searchMemoriesFullText uses OR semantics over normalized lexemes. A natural-language
+// question contains many words that are absent from a stored memory, so plainto_tsquery
+// (which ANDs all terms) is too restrictive. Russian stemming also makes inflected forms
+// such as "контрольную фразу" match "контрольная фраза".
+func searchMemoriesFullText(ctx context.Context, db *sql.DB, userID, query string, limit int, config string) (*sql.Rows, error) {
+	if config != "russian" && config != "simple" {
+		config = "russian"
+	}
+	sqlQuery := `WITH q AS (
+ SELECT CASE
+   WHEN cardinality(tsvector_to_array(to_tsvector($4::regconfig, $2))) = 0 THEN NULL
+   ELSE to_tsquery($4::regconfig, array_to_string(tsvector_to_array(to_tsvector($4::regconfig, $2)), ' | '))
+ END AS tsq
+)
+SELECT m.id::text,m.memory_type,m.content,m.importance,m.confidence,m.created_at::text
+FROM public.ai_memories m CROSS JOIN q
+WHERE m.user_id=$1 AND m.status='active'
+  AND (m.expires_at IS NULL OR m.expires_at>now())
+  AND q.tsq IS NOT NULL
+  AND to_tsvector($4::regconfig, m.content) @@ q.tsq
+ORDER BY ts_rank_cd(to_tsvector($4::regconfig, m.content), q.tsq) DESC,
+         m.importance DESC, m.updated_at DESC
+LIMIT $3`
+	return db.QueryContext(ctx, sqlQuery, userID, query, limit, config)
 }
 
 func vectorLiteral(v []float64) string {

@@ -54,3 +54,47 @@ func TestAIStatusDoesNotExposeSecret(t *testing.T) {
 		t.Fatalf("unexpected status response: %d %s", response.Code, response.Body.String())
 	}
 }
+
+type fakeDataReader struct{ request ai.DataReadRequest }
+
+func (f *fakeDataReader) Read(_ context.Context, userID string, request ai.DataReadRequest) (ai.DataReadResult, error) {
+	if userID != "local-user" {
+		return ai.DataReadResult{}, context.Canceled
+	}
+	f.request = request
+	return ai.DataReadResult{SourceID: request.SourceID, Records: []ai.ContextEvidence{}, Limit: request.Limit}, nil
+}
+
+func TestAIDataSourcesEndpoint(t *testing.T) {
+	handler := &AIChatHandler{}
+	request := httptest.NewRequest(http.MethodGet, "/api/v1/ai/data-sources", nil)
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"id":"answers"`) || !strings.Contains(response.Body.String(), `"id":"journal"`) {
+		t.Fatalf("unexpected source catalog response: %d %s", response.Code, response.Body.String())
+	}
+}
+
+func TestAIDataReadEndpointUsesServerIdentityAndFilters(t *testing.T) {
+	reader := &fakeDataReader{}
+	handler := &AIChatHandler{DataAccess: reader}
+	request := httptest.NewRequest(http.MethodGet, "/api/v1/ai/data?source=answers&session_id=s1&course_id=c1&limit=20", nil)
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	if response.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", response.Code, response.Body.String())
+	}
+	if reader.request.SourceID != "answers" || reader.request.SessionID != "s1" || reader.request.CourseID != "c1" || reader.request.Limit != 20 {
+		t.Fatalf("filters not forwarded: %+v", reader.request)
+	}
+}
+
+func TestAIDataReadEndpointRejectsInvalidLimit(t *testing.T) {
+	handler := &AIChatHandler{DataAccess: &fakeDataReader{}}
+	request := httptest.NewRequest(http.MethodGet, "/api/v1/ai/data?source=answers&limit=201", nil)
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	if response.Code != http.StatusBadRequest {
+		t.Fatalf("status=%d body=%s", response.Code, response.Body.String())
+	}
+}

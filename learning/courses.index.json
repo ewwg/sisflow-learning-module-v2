@@ -79,6 +79,10 @@
     "branching-learning": {
       "path": "./learning/courses/branching-learning/config",
       "active": true
+    },
+        "assessment-intensive": {
+      "path": "./learning/courses/assessment-intensive/config",
+      "active": true
     }
   }
 }

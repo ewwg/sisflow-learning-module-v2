@@ -22,10 +22,11 @@ func TestCompactTelemetryPayloadKeepsLearningSignals(t *testing.T) {
 			t.Errorf("expected key %q in compact payload", key)
 		}
 	}
-	for _, key := range []string{"answer_text", "unknown"} {
-		if _, ok := payload[key]; ok {
-			t.Errorf("did not expect key %q in compact payload", key)
-		}
+	if _, ok := payload["answer_text"]; !ok {
+		t.Error("expected free-form answer_text to be retained for exercise analysis")
+	}
+	if _, ok := payload["unknown"]; ok {
+		t.Error("did not expect unknown payload fields to be retained")
 	}
 }
 
@@ -95,4 +96,20 @@ func mustMarshalTestPayload(t *testing.T, value string) json.RawMessage {
 		t.Fatalf("marshal test payload: %v", err)
 	}
 	return encoded
+}
+
+func TestCompactTelemetryPayloadKeepsAndBoundsAnswerChanges(t *testing.T) {
+	got := compactTelemetryPayload([]byte(`{"answer":"my answer","previous_value":["a"],"next_value":["b"],"answer_changes":2,"interaction_type":"text_input","unknown":"drop"}`))
+	var payload map[string]any
+	if err := json.Unmarshal(got, &payload); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"answer", "previous_value", "next_value", "answer_changes", "interaction_type"} {
+		if _, ok := payload[key]; !ok {
+			t.Errorf("expected %q in compact exercise payload", key)
+		}
+	}
+	if _, ok := payload["unknown"]; ok {
+		t.Error("unknown field should not be included")
+	}
 }

@@ -9,12 +9,15 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/sisflow/learning-module/internal/ai"
 )
 
 const (
+	aiSingleUserID    = "local-user"
 	maxAIRequestBytes = 64 << 10
 	maxAIHistoryItems = 24
 	maxAIMessageChars = 8000
@@ -26,6 +29,7 @@ type AIChatHandler struct {
 	ContextBuilder *ai.ContextBuilder
 	Conversations  *ai.ConversationStore
 	Memories       *ai.MemoryStore
+	DataAccess     ai.DataReader
 }
 
 type aiChatRequest struct {
@@ -49,6 +53,18 @@ func (h *AIChatHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.URL.Path == "/api/v1/ai/memories" {
 		h.memories(w, r)
+		return
+	}
+	if r.URL.Path == "/api/v1/ai/exercise-evidence" {
+		h.exerciseEvidence(w, r)
+		return
+	}
+	if r.URL.Path == "/api/v1/ai/data-sources" {
+		h.dataSources(w, r)
+		return
+	}
+	if r.URL.Path == "/api/v1/ai/data" {
+		h.readData(w, r)
 		return
 	}
 	if strings.HasPrefix(r.URL.Path, "/api/v1/ai/conversations/") {
@@ -105,7 +121,7 @@ func (h *AIChatHandler) chat(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel = context.WithTimeout(ctx, timeout)
 	}
 	defer cancel()
-	const userID = "local-user"
+	const userID = aiSingleUserID
 	conversationID := strings.TrimSpace(input.ConversationID)
 	activeRole := "curator"
 	latestMessageID := int64(0)
@@ -148,9 +164,16 @@ func (h *AIChatHandler) chat(w http.ResponseWriter, r *http.Request) {
 		}
 	} else {
 		messages = input.Messages
+		activeRole = string(ai.NewRoleEngine().Resolve(input.Role, activeRole).ID)
 	}
 
-	messages = append([]ai.Message{{Role: "system", Content: roleInstruction(activeRole)}}, messages...)
+	roleContext := ai.NewRoleEngine().Resolve(activeRole, activeRole)
+	latestUserMessage := input.Messages[len(input.Messages)-1].Content
+	decision := ai.NewDecisionEngine().Decide(ai.DecisionInput{Role: roleContext, Message: latestUserMessage})
+	messages = append([]ai.Message{
+		{Role: "system", Content: roleContext.Instruction},
+		{Role: "system", Content: decision.SystemInstruction()},
+	}, messages...)
 	if h.Memories != nil {
 		latest := messages[len(messages)-1].Content
 		if kind, memoryText, ok := explicitMemoryRequest(latest); ok {
@@ -191,7 +214,7 @@ func (h *AIChatHandler) chat(w http.ResponseWriter, r *http.Request) {
 			log.Printf("[AI][info] event=ai.retrieval.completed mode=%s results=%d", mode, len(found))
 		}
 	}
-	if h.ContextBuilder != nil {
+	if decision.ContextNeeded && h.ContextBuilder != nil {
 		contextText, contextErr := h.ContextBuilder.Build(ctx, userID)
 		if contextErr != nil {
 			log.Printf("[AI][warn] event=ai.context.build_failed error=%q", contextErr.Error())
@@ -200,7 +223,9 @@ func (h *AIChatHandler) chat(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	answer, usedModel, err := h.Service.ChatWithModel(ctx, messages)
+	orchestration := ai.NewOrchestrator(h.Service, h.DataAccess)
+	chatResult, err := orchestration.ChatWithDecision(ctx, userID, messages, decision)
+	answer, usedModel := chatResult.Answer, chatResult.Model
 	if err != nil {
 		if errors.Is(err, ai.ErrNotConfigured) {
 			writeAIError(w, http.StatusServiceUnavailable, "Внешний ИИ не настроен.")
@@ -210,11 +235,11 @@ func (h *AIChatHandler) chat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if h.Conversations != nil {
-		if _, saveErr := h.Conversations.Append(ctx, conversationID, "assistant", answer, map[string]any{"provider": h.Service.PublicStatus()["provider"], "model": usedModel}); saveErr != nil {
+		if _, saveErr := h.Conversations.Append(ctx, conversationID, "assistant", answer, map[string]any{"provider": h.Service.PublicStatus()["provider"], "model": usedModel, "active_role": roleContext.ID, "role_authority": roleContext.Authority, "decision": decision, "data_sources_used": chatResult.SourcesUsed, "data_records_read": chatResult.RecordsRead, "planning_used": chatResult.PlanningUsed, "planning_skipped": chatResult.PlanningSkipped}); saveErr != nil {
 			log.Printf("[AI][error] event=ai.conversation.assistant_save_failed error=%q", saveErr)
 		}
 	}
-	writeAIJSON(w, http.StatusOK, map[string]string{"message": answer, "provider": h.Service.PublicStatus()["provider"].(string), "model": usedModel, "conversation_id": conversationID})
+	writeAIJSON(w, http.StatusOK, map[string]any{"message": answer, "provider": h.Service.PublicStatus()["provider"].(string), "model": usedModel, "conversation_id": conversationID, "active_role": roleContext.ID, "role_title": roleContext.Title, "role_authority": roleContext.Authority, "decision": decision, "data_sources_used": chatResult.SourcesUsed, "data_records_read": chatResult.RecordsRead, "planning_used": chatResult.PlanningUsed, "planning_skipped": chatResult.PlanningSkipped})
 }
 
 func (h *AIChatHandler) conversations(w http.ResponseWriter, r *http.Request) {
@@ -292,19 +317,6 @@ func (h *AIChatHandler) conversation(w http.ResponseWriter, r *http.Request) {
 	}
 	writeAIJSON(w, http.StatusOK, map[string]any{"conversation": c, "messages": msgs})
 }
-func roleInstruction(role string) string {
-	switch role {
-	case "trainer":
-		return "АКТИВНАЯ РОЛЬ: ТРЕНЕР. Обучай последовательно, объясняй понятия и проверяй понимание. Опирайся на учебные данные SisFlow; не подменяй факты догадками."
-	case "psychologist":
-		return "АКТИВНАЯ РОЛЬ: ПСИХОЛОГ. Веди бережный поддерживающий разговор, помогай исследовать переживания и формулировать мысли. Не ставь диагнозы и не выдавай предположения за факты."
-	case "owner":
-		return "АКТИВНАЯ РОЛЬ: ХОЗЯИН. Следуй явно поставленной задаче и предоставленным полномочиям. Не заявляй о выполнении действий, если они фактически не выполнены."
-	default:
-		return "АКТИВНАЯ РОЛЬ: КУРАТОР. Помогай ориентироваться в SisFlow, анализируй прогресс и связывай обучение, цели и историю взаимодействия."
-	}
-}
-
 func explicitMemoryRequest(text string) (string, string, bool) {
 	t := strings.TrimSpace(text)
 	lower := strings.ToLower(t)
@@ -361,4 +373,136 @@ func writeAIJSON(w http.ResponseWriter, status int, value any) {
 
 func writeAIError(w http.ResponseWriter, status int, message string) {
 	writeAIJSON(w, status, map[string]string{"error": message})
+}
+
+// exerciseEvidence exposes bounded, read-only detailed exercise telemetry for
+// the single local-user deployment. It never accepts a user_id from the client.
+func (h *AIChatHandler) exerciseEvidence(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		w.Header().Set("Allow", http.MethodGet)
+		writeAIError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	if h == nil || h.ContextBuilder == nil {
+		writeAIError(w, http.StatusServiceUnavailable, "AI context data access is not configured")
+		return
+	}
+	limit := 50
+	if raw := strings.TrimSpace(r.URL.Query().Get("limit")); raw != "" {
+		parsed, err := strconv.Atoi(raw)
+		if err != nil || parsed < 1 || parsed > 200 {
+			writeAIError(w, http.StatusBadRequest, "limit must be between 1 and 200")
+			return
+		}
+		limit = parsed
+	}
+	const userID = aiSingleUserID
+	sessionID := strings.TrimSpace(r.URL.Query().Get("session_id"))
+	courseID := strings.TrimSpace(r.URL.Query().Get("course_id"))
+	exerciseID := strings.TrimSpace(r.URL.Query().Get("exercise_id"))
+	if len(sessionID) > 128 || len(courseID) > 256 || len(exerciseID) > 256 {
+		writeAIError(w, http.StatusBadRequest, "session_id, course_id, or exercise_id is too long")
+		return
+	}
+	result, err := h.ContextBuilder.QueryExerciseEvidence(r.Context(), userID, ai.ExerciseEvidenceQuery{
+		SessionID:  sessionID,
+		CourseID:   courseID,
+		ExerciseID: exerciseID,
+		Limit:      limit,
+	})
+	if err != nil {
+		log.Printf("[AI][warn] event=ai.exercise_evidence.query_failed error=%q", err)
+		writeAIError(w, http.StatusInternalServerError, "Не удалось получить историю ответов упражнения.")
+		return
+	}
+	writeAIJSON(w, http.StatusOK, map[string]any{
+		"user_id": userID, "count": len(result), "limit": limit, "events": result,
+	})
+}
+
+// dataSources publishes the source registry to the internal AI layer.
+func (h *AIChatHandler) dataSources(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		w.Header().Set("Allow", http.MethodGet)
+		writeAIError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	writeAIJSON(w, http.StatusOK, map[string]any{"sources": ai.DataSources()})
+}
+
+// readData is a bounded, read-only on-demand retrieval endpoint. Identity is
+// deliberately fixed to local-user and cannot be overridden by request input.
+func (h *AIChatHandler) readData(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		w.Header().Set("Allow", http.MethodGet)
+		writeAIError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	if h == nil || h.DataAccess == nil {
+		writeAIError(w, http.StatusServiceUnavailable, "AI Data Access is not configured")
+		return
+	}
+	q := r.URL.Query()
+	limit := 50
+	if raw := strings.TrimSpace(q.Get("limit")); raw != "" {
+		parsed, err := strconv.Atoi(raw)
+		if err != nil || parsed < 1 || parsed > 200 {
+			writeAIError(w, http.StatusBadRequest, "limit must be between 1 and 200")
+			return
+		}
+		limit = parsed
+	}
+	offset := 0
+	if raw := strings.TrimSpace(q.Get("offset")); raw != "" {
+		parsed, err := strconv.Atoi(raw)
+		if err != nil || parsed < 0 || parsed > 1000000 {
+			writeAIError(w, http.StatusBadRequest, "offset must be between 0 and 1000000")
+			return
+		}
+		offset = parsed
+	}
+	parseTime := func(key string) (*time.Time, bool) {
+		raw := strings.TrimSpace(q.Get(key))
+		if raw == "" {
+			return nil, true
+		}
+		value, err := time.Parse(time.RFC3339, raw)
+		if err != nil {
+			return nil, false
+		}
+		return &value, true
+	}
+	from, ok := parseTime("from")
+	if !ok {
+		writeAIError(w, http.StatusBadRequest, "from must be RFC3339")
+		return
+	}
+	to, ok := parseTime("to")
+	if !ok {
+		writeAIError(w, http.StatusBadRequest, "to must be RFC3339")
+		return
+	}
+	for key, max := range map[string]int{"session_id": 128, "course_id": 256, "exercise_id": 256, "concept_id": 256, "event_type": 128, "q": 1000, "source": 64} {
+		if len([]rune(q.Get(key))) > max {
+			writeAIError(w, http.StatusBadRequest, key+" is too long")
+			return
+		}
+	}
+	sourceID := strings.TrimSpace(q.Get("source"))
+	result, err := h.DataAccess.Read(r.Context(), aiSingleUserID, ai.DataReadRequest{
+		SourceID: sourceID, SessionID: strings.TrimSpace(q.Get("session_id")),
+		CourseID: strings.TrimSpace(q.Get("course_id")), ExerciseID: strings.TrimSpace(q.Get("exercise_id")),
+		ConceptID: strings.TrimSpace(q.Get("concept_id")), Query: strings.TrimSpace(q.Get("q")),
+		EventType: strings.TrimSpace(q.Get("event_type")), From: from, To: to, Limit: limit, Offset: offset,
+	})
+	if err != nil {
+		if errors.Is(err, ai.ErrUnknownDataSource) || errors.Is(err, ai.ErrDataSourceUnavailable) || strings.Contains(err.Error(), "query is required") || strings.Contains(err.Error(), "unsupported user scope") || strings.Contains(err.Error(), "limit must") || strings.Contains(err.Error(), "offset is out of range") {
+			writeAIError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		log.Printf("[AI][warn] event=ai.data_access.read_failed source=%q error=%q", sourceID, err)
+		writeAIError(w, http.StatusInternalServerError, "Не удалось прочитать источник данных SisFlow.")
+		return
+	}
+	writeAIJSON(w, http.StatusOK, result)
 }
