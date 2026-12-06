@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
+	"time"
 )
 
 type orchestratorProvider struct {
@@ -130,5 +132,33 @@ func TestOrchestratorSkipsPlannerWhenDecisionSaysNoContext(t *testing.T) {
 	}
 	if len(provider.calls) != 1 || len(reader.requests) != 0 {
 		t.Fatalf("expected one model call and no reads; calls=%d reads=%d", len(provider.calls), len(reader.requests))
+	}
+}
+
+func TestOrchestratorAttachesBehaviorAnalysisForTelemetryEvidence(t *testing.T) {
+	provider := &orchestratorProvider{outputs: []string{
+		`{"reads":[{"source_id":"answers","limit":5}]}`,
+		"Краткий разбор телеметрии.",
+	}}
+	service := NewService(Config{Enabled: true, Provider: "openai-compatible", APIKey: "test", Model: "test-model"}, provider)
+	observed := time.Date(2026, 12, 6, 10, 0, 0, 0, time.UTC)
+	payload := json.RawMessage(`{"correct":true,"attempt_number":2,"first_response_time_ms":900}`)
+	reader := &orchestratorReader{result: DataReadResult{SourceID: "answers", Records: []ContextEvidence{{SourceID: "answers", EventType: "learning_answer_evaluated", ObservedAt: &observed, Value: payload, ConfidenceKind: DataConfidenceRecorded}}}}
+	got, err := NewOrchestrator(service, reader).Chat(context.Background(), "local-user", []Message{{Role: "user", Content: "Разбери мою попытку"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.BehaviorAnalysis == nil || got.BehaviorAnalysis.AnswersEvaluated != 1 || got.BehaviorAnalysis.Correct != 1 {
+		t.Fatalf("expected telemetry-derived behavior analysis, got %+v", got.BehaviorAnalysis)
+	}
+	lastCall := provider.calls[len(provider.calls)-1]
+	found := false
+	for _, message := range lastCall {
+		if message.Role == "system" && strings.Contains(message.Content, "ДЕСКРИПТИВНЫЙ АНАЛИЗ ТЕЛЕМЕТРИИ SISFLOW") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("behavior analysis was not supplied to the final model call")
 	}
 }

@@ -17,11 +17,18 @@ export default function AIChatScreen() {
     const [status, setStatus] = useState({ loading: true, enabled: false, provider: "", model: "" });
     const [sending, setSending] = useState(false);
     const [error, setError] = useState("");
+    const [interventions, setInterventions] = useState([]);
+    const [feedbackRatings, setFeedbackRatings] = useState({});
+    const [feedbackComments, setFeedbackComments] = useState({});
+    const [interventionBusy, setInterventionBusy] = useState("");
     const endRef = useRef(null);
     const inputRef = useRef(null);
 
     useEffect(() => {
         let active = true;
+        apiFetch("/api/v1/ai/interventions")
+            .then((result) => { if (active) setInterventions(result.interventions || []); })
+            .catch(() => { if (active) setInterventions([]); });
         apiFetch("/api/v1/ai/status")
             .then((result) => { if (active) setStatus({ loading: false, ...result }); })
             .catch(() => { if (active) setStatus({ loading: false, enabled: false, provider: "", model: "" }); });
@@ -66,6 +73,7 @@ export default function AIChatScreen() {
             if (result.conversation_id) window.localStorage.setItem("sisflow.ai.conversation_id", result.conversation_id);
             setMessages((current) => [...current, { role: "assistant", content: result.message }]);
             apiFetch("/api/v1/ai/conversations").then((data) => setConversations(data.conversations || [])).catch(() => {});
+            refreshInterventions();
         } catch (requestError) {
             const failedConversationId = requestError.body?.conversation_id;
             if (failedConversationId) { setConversationId(failedConversationId); window.localStorage.setItem("sisflow.ai.conversation_id", failedConversationId); }
@@ -73,6 +81,48 @@ export default function AIChatScreen() {
         } finally {
             setSending(false);
             inputRef.current?.focus();
+        }
+    }
+
+
+    async function refreshInterventions() {
+        try {
+            const result = await apiFetch("/api/v1/ai/interventions");
+            setInterventions(result.interventions || []);
+        } catch { /* The chat remains usable when the intervention store is unavailable. */ }
+    }
+
+    async function updateIntervention(id, nextStatus) {
+        setInterventionBusy(id);
+        setError("");
+        try {
+            await apiFetch(`/api/v1/ai/interventions/${id}`, { method: "PATCH", json: { status: nextStatus } });
+            await refreshInterventions();
+        } catch (requestError) {
+            setError(requestError.message || "Не удалось обновить предложение.");
+        } finally {
+            setInterventionBusy("");
+        }
+    }
+
+    async function submitInterventionFeedback(id) {
+        const usefulness = feedbackRatings[id];
+        const comment = (feedbackComments[id] || "").trim();
+        if (!usefulness && !comment) return;
+        setInterventionBusy(id);
+        setError("");
+        try {
+            await apiFetch(`/api/v1/ai/interventions/${id}/feedback`, {
+                method: "POST",
+                json: { usefulness: usefulness || null, comment },
+            });
+            setFeedbackComments((current) => ({ ...current, [id]: "" }));
+            setFeedbackRatings((current) => { const next = { ...current }; delete next[id]; return next; });
+            await refreshInterventions();
+        } catch (requestError) {
+            setError(requestError.message || "Не удалось сохранить отзыв.");
+        } finally {
+            setInterventionBusy("");
         }
     }
 
@@ -107,6 +157,37 @@ export default function AIChatScreen() {
             {conversations.length > 0 && <nav className="ai-chat__history" aria-label="История диалогов">
                 {conversations.slice(0, 12).map((item) => <button type="button" key={item.id} className={item.id === conversationId ? "is-active" : ""} onClick={async () => { if (sending) return; try { const data = await apiFetch(`/api/v1/ai/conversations/${item.id}`); setConversationId(item.id); window.localStorage.setItem("sisflow.ai.conversation_id", item.id); setMessages(data.messages?.length ? data.messages : [WELCOME]); setRole(data.conversation?.role || "curator"); setError(""); } catch (e) { setError(e.message || "Не удалось открыть диалог."); } }}>{item.title || "Новый диалог"}</button>)}
             </nav>}
+            {interventions.length > 0 && <section className="ai-chat__interventions" aria-label="Предложения AI">
+                <div className="ai-chat__interventions-heading">
+                    <h2>Предложения AI</h2>
+                    <span>Решение остаётся за вами</span>
+                </div>
+                {interventions.slice(0, 6).map((item) => <article className="ai-chat__intervention" key={item.id}>
+                    <div className="ai-chat__intervention-top">
+                        <strong>{item.title}</strong>
+                        <span className={`ai-chat__intervention-status is-${item.status}`}>{({ pending: "Ожидает решения", accepted: "Принято", dismissed: "Отклонено", completed: "Завершено" })[item.status] || item.status}</span>
+                    </div>
+                    <p>{item.message}</p>
+                    {item.status === "pending" && <div className="ai-chat__intervention-actions">
+                        <button type="button" disabled={interventionBusy === item.id} onClick={() => updateIntervention(item.id, "accepted")}>Принять</button>
+                        <button type="button" className="is-secondary" disabled={interventionBusy === item.id} onClick={() => updateIntervention(item.id, "dismissed")}>Отклонить</button>
+                    </div>}
+                    {item.status === "accepted" && <div className="ai-chat__intervention-actions">
+                        <button type="button" disabled={interventionBusy === item.id} onClick={() => updateIntervention(item.id, "completed")}>Отметить выполненным</button>
+                    </div>}
+                    <div className="ai-chat__feedback">
+                        <span>Насколько это предложение было полезно?</span>
+                        <div className="ai-chat__rating" role="group" aria-label="Оценка полезности от 1 до 5">
+                            {[1, 2, 3, 4, 5].map((rating) => <button type="button" key={rating} className={feedbackRatings[item.id] === rating ? "is-selected" : ""} aria-pressed={feedbackRatings[item.id] === rating} onClick={() => setFeedbackRatings((current) => ({ ...current, [item.id]: rating }))}>{rating}</button>)}
+                        </div>
+                        <div className="ai-chat__feedback-submit">
+                            <input value={feedbackComments[item.id] || ""} maxLength={1000} placeholder="Комментарий (необязательно)" onChange={(event) => setFeedbackComments((current) => ({ ...current, [item.id]: event.target.value }))} />
+                            <button type="button" className="is-secondary" disabled={interventionBusy === item.id || (!feedbackRatings[item.id] && !(feedbackComments[item.id] || "").trim())} onClick={() => submitInterventionFeedback(item.id)}>Отправить отзыв</button>
+                        </div>
+                    </div>
+                </article>)}
+            </section>}
+
             <div className="ai-chat__conversation" aria-live="polite">
                 {messages.map((message, index) => (
                     <article className={`ai-chat__message ai-chat__message--${message.role}`} key={`${index}-${message.role}`}>

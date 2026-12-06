@@ -1,0 +1,25 @@
+{
+  "contract_version": 1,
+  "graph_id": "management-assignment-lifecycle",
+  "version": 1,
+  "entry": "order",
+  "nodes": [
+    {"id":"order","kind":"start","object_type":"order"},
+    {"id":"analysis","kind":"stage","object_type":"analysis"},
+    {"id":"directive","kind":"stage","object_type":"directive"},
+    {"id":"assignment","kind":"stage","object_type":"assignment"},
+    {"id":"execution","kind":"stage","object_type":"execution"},
+    {"id":"report","kind":"stage","object_type":"report"},
+    {"id":"evaluation","kind":"stage","object_type":"evaluation"},
+    {"id":"finished","kind":"terminal"}
+  ],
+  "transitions": [
+    {"id":"order-analysis","from":"order","to":"analysis","command":"workflow.advance","condition":{"type":"always"}},
+    {"id":"analysis-directive","from":"analysis","to":"directive","command":"workflow.advance","condition":{"type":"context_equals","path":"analysis.approved","value":true}},
+    {"id":"directive-assignment","from":"directive","to":"assignment","command":"assignment.create","condition":{"type":"always"}},
+    {"id":"assignment-execution","from":"assignment","to":"execution","command":"workflow.advance","condition":{"type":"always"}},
+    {"id":"execution-report","from":"execution","to":"report","command":"assignment.submit_result","condition":{"type":"always"}},
+    {"id":"report-evaluation","from":"report","to":"evaluation","command":"workflow.advance","condition":{"type":"always"}},
+    {"id":"evaluation-finished","from":"evaluation","to":"finished","command":"process.complete","condition":{"type":"always"}}
+  ]
+}

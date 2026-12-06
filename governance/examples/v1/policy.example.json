@@ -1,0 +1,23 @@
+{
+  "contract_version": 1,
+  "graph_id": "management-policy-example",
+  "version": 1,
+  "rules": [
+    {
+      "id":"executor-can-report-blockage",
+      "subject_role":"executor",
+      "command":"assignment.report_blocked",
+      "resource":"assignment.*",
+      "effect":"allow",
+      "priority":100
+    },
+    {
+      "id":"executor-cannot-issue-directive",
+      "subject_role":"executor",
+      "command":"directive.issue",
+      "resource":"*",
+      "effect":"deny",
+      "priority":100
+    }
+  ]
+}

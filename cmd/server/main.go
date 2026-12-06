@@ -237,6 +237,12 @@ func main() {
 				log.Printf("notification retry worker stopped: %v", err)
 			}
 		}()
+		proactivityWorker := ai.NewProactivityWorker(db, notificationService)
+		go func() {
+			if err := proactivityWorker.Run(context.Background()); err != nil && err != context.Canceled {
+				log.Printf("AI proactivity worker stopped: %v", err)
+			}
+		}()
 	}
 
 	// ─── App ──────────────────────────────────────────
@@ -256,11 +262,13 @@ func main() {
 	}
 
 	mux := http.NewServeMux()
+	mux.Handle("/api/v1/governance/", &httpapi.GovernanceHandler{})
 	aiService := ai.NewService(cfg.LLM, nil)
 	aiHandler := &httpapi.AIChatHandler{Service: aiService, ContextBuilder: &ai.ContextBuilder{DB: db}, DataAccess: &ai.DataAccess{DB: db}}
 	if db != nil {
 		aiHandler.Conversations = &ai.ConversationStore{DB: db}
 		aiHandler.Memories = &ai.MemoryStore{DB: db}
+		aiHandler.Interventions = ai.NewInterventionManager(db)
 	}
 	mux.Handle("/api/v1/ai/", aiHandler)
 	log.Printf("[AI][info] event=ai.gateway.initialized configured=%t provider=%s model=%s api_key_present=%t proxy=%q timeout=%s", aiService.Enabled(), aiService.PublicStatus()["provider"], aiService.PublicStatus()["model"], strings.TrimSpace(cfg.LLM.APIKey) != "", aiProxyForLog(cfg.LLM.Proxy), cfg.LLM.EffectiveTimeout())

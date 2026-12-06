@@ -37,12 +37,13 @@ type OrchestratorRead struct {
 }
 
 type OrchestrationResult struct {
-	Answer          string   `json:"answer"`
-	Model           string   `json:"model"`
-	SourcesUsed     []string `json:"sources_used,omitempty"`
-	RecordsRead     int      `json:"records_read"`
-	PlanningUsed    bool     `json:"planning_used"`
-	PlanningSkipped string   `json:"planning_skipped,omitempty"`
+	Answer           string            `json:"answer"`
+	Model            string            `json:"model"`
+	SourcesUsed      []string          `json:"sources_used,omitempty"`
+	RecordsRead      int               `json:"records_read"`
+	PlanningUsed     bool              `json:"planning_used"`
+	PlanningSkipped  string            `json:"planning_skipped,omitempty"`
+	BehaviorAnalysis *BehaviorAnalysis `json:"behavior_analysis,omitempty"`
 }
 
 type Orchestrator struct {
@@ -125,6 +126,12 @@ func (o *Orchestrator) ChatWithDecision(ctx context.Context, userID string, mess
 		evidence = append(evidence, DataReadResult{SourceID: "orchestrator", Warnings: []string{fmt.Sprintf("Отклонено запросов чтения: %d; источник отсутствует в разрешённом реестре или фильтр не поддерживается.", rejectedReads)}})
 	}
 	finalMessages := append([]Message(nil), messages...)
+	behavior := NewBehaviorAnalyzer().Analyze(evidence)
+	if behavior.EvidenceRecords > 0 {
+		result.BehaviorAnalysis = &behavior
+		finalMessages = append(finalMessages, Message{Role: "system", Content: behavior.SystemInstruction()})
+		log.Printf("[AI][info] event=ai.behavior.analysis_completed records=%d submitted=%d evaluated=%d changes=%d max_retry_depth=%d", behavior.EvidenceRecords, behavior.AnswersSubmitted, behavior.AnswersEvaluated, behavior.AnswerChanges, behavior.MaxRetryDepthObserved)
+	}
 	if len(evidence) > 0 {
 		// Keep the evidence envelope valid JSON while enforcing a hard context cap.
 		var payload []byte

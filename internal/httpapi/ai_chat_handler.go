@@ -30,6 +30,7 @@ type AIChatHandler struct {
 	Conversations  *ai.ConversationStore
 	Memories       *ai.MemoryStore
 	DataAccess     ai.DataReader
+	Interventions  *ai.InterventionManager
 }
 
 type aiChatRequest struct {
@@ -65,6 +66,14 @@ func (h *AIChatHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.URL.Path == "/api/v1/ai/data" {
 		h.readData(w, r)
+		return
+	}
+	if r.URL.Path == "/api/v1/ai/interventions" {
+		h.interventions(w, r)
+		return
+	}
+	if strings.HasPrefix(r.URL.Path, "/api/v1/ai/interventions/") {
+		h.interventionResource(w, r)
 		return
 	}
 	if strings.HasPrefix(r.URL.Path, "/api/v1/ai/conversations/") {
@@ -234,12 +243,29 @@ func (h *AIChatHandler) chat(w http.ResponseWriter, r *http.Request) {
 		writeAIChatError(w, http.StatusBadGateway, "Не удалось получить ответ от внешнего ИИ. Проверьте настройки провайдера и повторите попытку.", conversationID)
 		return
 	}
+	interventionItems := []ai.Intervention{}
+	manager := h.Interventions
+	if manager == nil {
+		if dbReader, ok := h.DataAccess.(*ai.DataAccess); ok && dbReader != nil && dbReader.DB != nil {
+			manager = ai.NewInterventionManager(dbReader.DB)
+		}
+	}
+	if candidates := ai.NewInitiationEngine().Evaluate(roleContext, chatResult.BehaviorAnalysis); len(candidates) > 0 && manager != nil {
+		for _, candidate := range candidates {
+			item, proposeErr := manager.Propose(ctx, userID, conversationID, candidate)
+			if proposeErr != nil {
+				log.Printf("[AI][warn] event=ai.intervention.proposal_failed trigger=%q error=%q", candidate.TriggerCode, proposeErr)
+				continue
+			}
+			interventionItems = append(interventionItems, item)
+		}
+	}
 	if h.Conversations != nil {
-		if _, saveErr := h.Conversations.Append(ctx, conversationID, "assistant", answer, map[string]any{"provider": h.Service.PublicStatus()["provider"], "model": usedModel, "active_role": roleContext.ID, "role_authority": roleContext.Authority, "decision": decision, "data_sources_used": chatResult.SourcesUsed, "data_records_read": chatResult.RecordsRead, "planning_used": chatResult.PlanningUsed, "planning_skipped": chatResult.PlanningSkipped}); saveErr != nil {
+		if _, saveErr := h.Conversations.Append(ctx, conversationID, "assistant", answer, map[string]any{"provider": h.Service.PublicStatus()["provider"], "model": usedModel, "active_role": roleContext.ID, "role_authority": roleContext.Authority, "decision": decision, "data_sources_used": chatResult.SourcesUsed, "data_records_read": chatResult.RecordsRead, "planning_used": chatResult.PlanningUsed, "planning_skipped": chatResult.PlanningSkipped, "behavior_analysis": chatResult.BehaviorAnalysis, "interventions": interventionItems}); saveErr != nil {
 			log.Printf("[AI][error] event=ai.conversation.assistant_save_failed error=%q", saveErr)
 		}
 	}
-	writeAIJSON(w, http.StatusOK, map[string]any{"message": answer, "provider": h.Service.PublicStatus()["provider"].(string), "model": usedModel, "conversation_id": conversationID, "active_role": roleContext.ID, "role_title": roleContext.Title, "role_authority": roleContext.Authority, "decision": decision, "data_sources_used": chatResult.SourcesUsed, "data_records_read": chatResult.RecordsRead, "planning_used": chatResult.PlanningUsed, "planning_skipped": chatResult.PlanningSkipped})
+	writeAIJSON(w, http.StatusOK, map[string]any{"message": answer, "provider": h.Service.PublicStatus()["provider"].(string), "model": usedModel, "conversation_id": conversationID, "active_role": roleContext.ID, "role_title": roleContext.Title, "role_authority": roleContext.Authority, "decision": decision, "data_sources_used": chatResult.SourcesUsed, "data_records_read": chatResult.RecordsRead, "planning_used": chatResult.PlanningUsed, "planning_skipped": chatResult.PlanningSkipped, "behavior_analysis": chatResult.BehaviorAnalysis, "interventions": interventionItems})
 }
 
 func (h *AIChatHandler) conversations(w http.ResponseWriter, r *http.Request) {
@@ -505,4 +531,152 @@ func (h *AIChatHandler) readData(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeAIJSON(w, http.StatusOK, result)
+}
+
+func (h *AIChatHandler) interventionManager() *ai.InterventionManager {
+	if h == nil {
+		return nil
+	}
+	if h.Interventions != nil {
+		return h.Interventions
+	}
+	if dbReader, ok := h.DataAccess.(*ai.DataAccess); ok && dbReader != nil && dbReader.DB != nil {
+		return ai.NewInterventionManager(dbReader.DB)
+	}
+	return nil
+}
+
+func (h *AIChatHandler) interventions(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		w.Header().Set("Allow", http.MethodGet)
+		writeAIError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	manager := h.interventionManager()
+	if manager == nil {
+		writeAIJSON(w, http.StatusOK, map[string]any{"interventions": []ai.Intervention{}, "available": false})
+		return
+	}
+	items, err := manager.List(r.Context(), aiSingleUserID, 50)
+	if err != nil {
+		writeAIError(w, http.StatusInternalServerError, "Не удалось получить предложения ИИ.")
+		return
+	}
+	writeAIJSON(w, http.StatusOK, map[string]any{"interventions": items, "available": true})
+}
+
+func (h *AIChatHandler) interventionResource(w http.ResponseWriter, r *http.Request) {
+	path := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/v1/ai/interventions/"), "/")
+	parts := strings.Split(path, "/")
+	if len(parts) == 0 || parts[0] == "" {
+		writeAIError(w, http.StatusBadRequest, "invalid intervention id")
+		return
+	}
+	if len(parts) == 2 && parts[1] == "feedback" {
+		h.interventionFeedback(w, r, parts[0])
+		return
+	}
+	if len(parts) == 2 && parts[1] == "events" {
+		h.interventionEvents(w, r, parts[0])
+		return
+	}
+	if len(parts) != 1 {
+		writeAIError(w, http.StatusBadRequest, "invalid intervention path")
+		return
+	}
+	h.intervention(w, r, parts[0])
+}
+
+func (h *AIChatHandler) intervention(w http.ResponseWriter, r *http.Request, id string) {
+	if r.Method != http.MethodPatch {
+		w.Header().Set("Allow", http.MethodPatch)
+		writeAIError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	manager := h.interventionManager()
+	if manager == nil {
+		writeAIError(w, http.StatusServiceUnavailable, "Хранилище предложений ИИ не настроено.")
+		return
+	}
+	if strings.TrimSpace(id) == "" {
+		writeAIError(w, http.StatusBadRequest, "invalid intervention id")
+		return
+	}
+	var input struct {
+		Status string `json:"status"`
+	}
+	dec := json.NewDecoder(io.LimitReader(r.Body, 4096))
+	if err := dec.Decode(&input); err != nil {
+		writeAIError(w, http.StatusBadRequest, "invalid JSON request")
+		return
+	}
+	item, err := manager.SetStatus(r.Context(), aiSingleUserID, id, input.Status)
+	if err != nil {
+		if errors.Is(err, ai.ErrInterventionNotFound) {
+			writeAIError(w, http.StatusNotFound, "Предложение не найдено или уже закрыто.")
+			return
+		}
+		if errors.Is(err, ai.ErrInvalidInterventionStatus) {
+			writeAIError(w, http.StatusBadRequest, "Допустимые статусы: accepted, dismissed, completed.")
+			return
+		}
+		writeAIError(w, http.StatusInternalServerError, "Не удалось обновить предложение.")
+		return
+	}
+	writeAIJSON(w, http.StatusOK, map[string]any{"intervention": item})
+}
+
+func (h *AIChatHandler) interventionFeedback(w http.ResponseWriter, r *http.Request, id string) {
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", http.MethodPost)
+		writeAIError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	manager := h.interventionManager()
+	if manager == nil {
+		writeAIError(w, http.StatusServiceUnavailable, "Хранилище предложений ИИ не настроено.")
+		return
+	}
+	var input struct {
+		Usefulness *int   `json:"usefulness"`
+		Comment    string `json:"comment"`
+	}
+	dec := json.NewDecoder(io.LimitReader(r.Body, 4096))
+	if err := dec.Decode(&input); err != nil {
+		writeAIError(w, http.StatusBadRequest, "invalid JSON request")
+		return
+	}
+	event, err := manager.RecordFeedback(r.Context(), aiSingleUserID, id, input.Usefulness, input.Comment)
+	if err != nil {
+		if errors.Is(err, ai.ErrInterventionNotFound) {
+			writeAIError(w, http.StatusNotFound, "Предложение не найдено.")
+			return
+		}
+		if errors.Is(err, ai.ErrInvalidInterventionFeedback) {
+			writeAIError(w, http.StatusBadRequest, "Оценка должна быть от 1 до 5; укажите оценку или комментарий длиной до 1000 символов.")
+			return
+		}
+		writeAIError(w, http.StatusInternalServerError, "Не удалось сохранить обратную связь.")
+		return
+	}
+	writeAIJSON(w, http.StatusCreated, map[string]any{"feedback": event})
+}
+
+func (h *AIChatHandler) interventionEvents(w http.ResponseWriter, r *http.Request, id string) {
+	if r.Method != http.MethodGet {
+		w.Header().Set("Allow", http.MethodGet)
+		writeAIError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	manager := h.interventionManager()
+	if manager == nil {
+		writeAIError(w, http.StatusServiceUnavailable, "Хранилище предложений ИИ не настроено.")
+		return
+	}
+	events, err := manager.ListEvents(r.Context(), aiSingleUserID, id, 50)
+	if err != nil {
+		writeAIError(w, http.StatusInternalServerError, "Не удалось получить историю предложения.")
+		return
+	}
+	writeAIJSON(w, http.StatusOK, map[string]any{"events": events})
 }

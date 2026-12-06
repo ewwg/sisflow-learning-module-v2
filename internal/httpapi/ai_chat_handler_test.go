@@ -98,3 +98,23 @@ func TestAIDataReadEndpointRejectsInvalidLimit(t *testing.T) {
 		t.Fatalf("status=%d body=%s", response.Code, response.Body.String())
 	}
 }
+
+func TestAIInterventionFeedbackRouteRequiresConfiguredStore(t *testing.T) {
+	handler := &AIChatHandler{}
+	request := httptest.NewRequest(http.MethodPost, "/api/v1/ai/interventions/123/feedback", strings.NewReader(`{"usefulness":5}`))
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	if response.Code != http.StatusServiceUnavailable {
+		t.Fatalf("status=%d body=%s", response.Code, response.Body.String())
+	}
+}
+
+func TestAIInterventionEventsRouteRequiresConfiguredStore(t *testing.T) {
+	handler := &AIChatHandler{}
+	request := httptest.NewRequest(http.MethodGet, "/api/v1/ai/interventions/123/events", nil)
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	if response.Code != http.StatusServiceUnavailable {
+		t.Fatalf("status=%d body=%s", response.Code, response.Body.String())
+	}
+}
