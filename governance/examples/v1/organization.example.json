@@ -1,7 +1,7 @@
 {
   "contract_version": 1,
   "graph_id": "sisflow-organization",
-  "version": 1,
+  "version": 2,
   "participants": [
     {
       "id": "local-user",
@@ -22,9 +22,9 @@
       "status": "active"
     },
     {
-      "id": "execution-layer",
-      "kind": "service",
-      "display_name": "SisFlow Execution Layer",
+      "id": "sissy",
+      "kind": "agent",
+      "display_name": "Сисси",
       "status": "active"
     }
   ],
@@ -32,26 +32,26 @@
     {
       "id": "owner-superuser",
       "name": "Owner / Superuser",
-      "authority_level": 0,
+      "authority_level": 100,
       "authority": "superuser",
       "system": true
     },
     {
       "id": "ai-core",
       "name": "AI Core",
-      "authority_level": 0,
+      "authority_level": 70,
       "system": true
     },
     {
       "id": "intervention-manager",
       "name": "Intervention Manager",
-      "authority_level": 0,
+      "authority_level": 50,
       "system": true
     },
     {
       "id": "executor",
       "name": "Executor",
-      "authority_level": 0,
+      "authority_level": 20,
       "system": true
     }
   ],
@@ -75,8 +75,8 @@
       "status": "active"
     },
     {
-      "id": "executor-assignment",
-      "participant_id": "execution-layer",
+      "id": "sissy-executor-assignment",
+      "participant_id": "sissy",
       "role_id": "executor",
       "status": "active"
     }
@@ -95,8 +95,8 @@
       "kind": "reports_to"
     },
     {
-      "id": "executor-reports-to-intervention-manager",
-      "from_participant": "execution-layer",
+      "id": "sissy-reports-to-intervention-manager",
+      "from_participant": "sissy",
       "to_participant": "intervention-manager",
       "kind": "reports_to"
     }

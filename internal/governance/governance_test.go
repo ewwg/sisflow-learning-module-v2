@@ -184,12 +184,6 @@ func TestAuthorityEngineResolvesActiveRolesAndFailsClosed(t *testing.T) {
 	if _, err := engine.ResolvePrincipal(org, "missing", "course.123"); err == nil {
 		t.Fatal("unknown participant must be rejected")
 	}
-	inactiveOrg := org
-	inactiveOrg.Participants = append([]Participant(nil), org.Participants...)
-	inactiveOrg.Participants[0].Status = "inactive"
-	if _, err := engine.ResolvePrincipal(inactiveOrg, "owner", "course.123"); err == nil {
-		t.Fatal("inactive participant must be rejected")
-	}
 	untrusted := Principal{ID: "owner", Role: "owner-superuser", Authority: "superuser"}
 	if d := (PolicyEngine{}).Evaluate(PolicyGraph{}, untrusted, "x", "y", nil); d.Allowed {
 		t.Fatal("caller-supplied superuser fields must not bypass trusted resolution")

@@ -66,3 +66,59 @@ func TestGovernanceRejectsUnknownRequestFields(t *testing.T) {
 		t.Fatalf("expected 400, got %d: %s", w.Code, w.Body.String())
 	}
 }
+
+func TestGovernanceProcessStartRejectsClientSuppliedIdentity(t *testing.T) {
+	body := []byte(`{"workflow_id":"wf","workflow_version":1,"organization_graph_id":"org","organization_version":1,"policy_graph_id":"policy","policy_version":1,"participant_id":"attacker"}`)
+	r := httptest.NewRequest(http.MethodPost, "/api/v1/governance/processes", bytes.NewReader(body))
+	w := httptest.NewRecorder()
+	(&GovernanceHandler{}).ServeHTTP(w, r)
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("client-supplied participant identity must be rejected, got %d: %s", w.Code, w.Body.String())
+	}
+}
+
+func TestGovernanceProcessAdvanceRejectsClientSuppliedActor(t *testing.T) {
+	body := []byte(`{"command":"workflow.advance","actor_id":"attacker"}`)
+	r := httptest.NewRequest(http.MethodPost, "/api/v1/governance/processes/00000000-0000-0000-0000-000000000001/advance", bytes.NewReader(body))
+	w := httptest.NewRecorder()
+	(&GovernanceHandler{}).ServeHTTP(w, r)
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("client-supplied actor identity must be rejected, got %d: %s", w.Code, w.Body.String())
+	}
+}
+
+func TestGovernanceAssignmentEndpointsRejectClientActor(t *testing.T) {
+	cases := []struct{ path, body string }{
+		{"/api/v1/governance/directives", `{"process_id":"p","title":"t","body":"b","actor_id":"attacker"}`},
+		{"/api/v1/governance/assignments", `{"directive_id":"d","assigned_to":"agent","title":"t","instructions":"i","actor_id":"attacker"}`},
+		{"/api/v1/governance/assignments/a1/acknowledge", `{"actor_id":"attacker"}`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.path, func(t *testing.T) {
+			r := httptest.NewRequest(http.MethodPost, tc.path, bytes.NewBufferString(tc.body))
+			w := httptest.NewRecorder()
+			(&GovernanceHandler{}).ServeHTTP(w, r)
+			if w.Code != http.StatusBadRequest {
+				t.Fatalf("client-supplied actor identity must be rejected, got %d: %s", w.Code, w.Body.String())
+			}
+		})
+	}
+}
+
+func TestGovernanceDispatchStatusRequiresConfiguredDatabase(t *testing.T) {
+	r := httptest.NewRequest(http.MethodGet, "/api/v1/governance/assignments/00000000-0000-0000-0000-000000000001/dispatch", nil)
+	w := httptest.NewRecorder()
+	(&GovernanceHandler{Dispatch: governance.NewDispatchEngine(nil, governance.NewExecutorRegistry())}).ServeHTTP(w, r)
+	if w.Code != http.StatusServiceUnavailable {
+		t.Fatalf("expected 503 without database, got %d: %s", w.Code, w.Body.String())
+	}
+}
+
+func TestGovernanceAssignmentAcknowledgeRequiresDatabase(t *testing.T) {
+	r := httptest.NewRequest(http.MethodPost, "/api/v1/governance/assignments/00000000-0000-0000-0000-000000000001/acknowledge", bytes.NewBufferString(`{}`))
+	w := httptest.NewRecorder()
+	(&GovernanceHandler{ParticipantID: "local-user"}).ServeHTTP(w, r)
+	if w.Code != http.StatusServiceUnavailable {
+		t.Fatalf("expected 503 without database, got %d: %s", w.Code, w.Body.String())
+	}
+}

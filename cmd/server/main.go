@@ -25,6 +25,7 @@ import (
 	"github.com/sisflow/learning-module/internal/ai"
 	"github.com/sisflow/learning-module/internal/config"
 	learningcontent "github.com/sisflow/learning-module/internal/content"
+	"github.com/sisflow/learning-module/internal/governance"
 	"github.com/sisflow/learning-module/internal/httpapi"
 	"github.com/sisflow/learning-module/internal/learningprojection"
 	"github.com/sisflow/learning-module/internal/learningstore"
@@ -92,7 +93,7 @@ func (a *learningApp) handleAssignmentExecute(w http.ResponseWriter, r *http.Req
 	_, err := a.db.Exec(`
 		INSERT INTO public.sessions (id, session_type, user_id, status, metadata)
 		VALUES ($1, 'activity', $2, 'in_progress', jsonb_build_object(
-			'core_assignment_id', $3, 'core_assignment_item_id', $4
+			'core_assignment_id', $3, 'core_assignment_item_id', $4, 'governance_assignment_id', $3
 		))
 		ON CONFLICT (id) DO NOTHING
 	`, req.SessionID, req.UserID, req.AssignmentID, req.AssignmentItemID)
@@ -135,6 +136,79 @@ func (a *learningApp) handleAssignmentExecute(w http.ResponseWriter, r *http.Req
 			"status": "started",
 		},
 	})
+}
+
+type learningRuntimeGovernanceExecutor struct{ app *learningApp }
+
+func (e learningRuntimeGovernanceExecutor) Execute(ctx context.Context, request governance.ExecutionRequest) (governance.ExecutionOutcome, error) {
+	if e.app == nil || request.Assignment.Execution == nil {
+		return governance.ExecutionOutcome{BlockedReason: "assignment has no Learning Runtime execution specification"}, nil
+	}
+	spec := request.Assignment.Execution
+	payload, err := json.Marshal(coreAssignmentExecuteRequest{
+		AssignmentID: request.Assignment.ID, AssignmentItemID: spec.AssignmentItemID,
+		UserID: "local-user", SessionID: request.ExecutionID,
+		CourseID: spec.CourseID, CourseVersion: spec.CourseVersion,
+	})
+	if err != nil {
+		return governance.ExecutionOutcome{}, err
+	}
+	recorder := httptest.NewRecorder()
+	httpRequest := httptest.NewRequest(http.MethodPost, "/api/v1/assignments/execute", bytes.NewReader(payload)).WithContext(ctx)
+	e.app.handleAssignmentExecute(recorder, httpRequest)
+	if recorder.Code < 200 || recorder.Code >= 300 {
+		return governance.ExecutionOutcome{}, fmt.Errorf("start Learning Runtime returned HTTP %d: %s", recorder.Code, strings.TrimSpace(recorder.Body.String()))
+	}
+	return governance.ExecutionOutcome{Started: json.RawMessage(recorder.Body.Bytes())}, nil
+}
+
+// completeGovernanceAssignmentFromRuntime closes the execution hand-off only
+// after the Learning Runtime emits course_completed for the linked session.
+func (a *learningApp) completeGovernanceAssignmentFromRuntime(sessionID, courseID string, eventPayload map[string]any) error {
+	if a == nil || a.db == nil {
+		return nil
+	}
+	var assignmentID sql.NullString
+	if err := a.db.QueryRow(`SELECT NULLIF(metadata->>'governance_assignment_id','') FROM public.sessions WHERE id=$1`, sessionID).Scan(&assignmentID); err != nil {
+		return err
+	}
+	if !assignmentID.Valid {
+		return nil
+	}
+	store := governance.NewGraphStore(a.db)
+	assignment, err := store.GetAssignment(context.Background(), assignmentID.String)
+	if err != nil {
+		return err
+	}
+	if assignment.Execution == nil || assignment.Execution.CourseID != courseID {
+		return fmt.Errorf("course completion does not match assignment execution specification")
+	}
+	if assignment.Status != "result_submitted" && assignment.Status != "completed" {
+		if assignment.Status != "assigned" && assignment.Status != "accepted" {
+			return fmt.Errorf("governance assignment %s is %s; cannot record course completion", assignment.ID, assignment.Status)
+		}
+		result := map[string]any{"outcome": "course_completed", "course_id": courseID, "course_version": assignment.Execution.CourseVersion, "session_id": sessionID, "event": eventPayload}
+		if _, err = store.AssignmentAction(context.Background(), assignment.ID, "sissy", "submit", map[string]any{"result": result, "source": "learning_runtime", "execution_id": sessionID}); err != nil {
+			latest, readErr := store.GetAssignment(context.Background(), assignment.ID)
+			if readErr != nil || (latest.Status != "result_submitted" && latest.Status != "completed") {
+				return err
+			}
+		}
+	}
+	dispatchStatus := "awaiting_review"
+	if assignment.Status == "completed" {
+		dispatchStatus = "completed"
+	}
+	_, err = a.db.Exec(`UPDATE public.governance_assignment_dispatch SET status=$2,locked_until=NULL,last_error=NULL,updated_at=now() WHERE assignment_id=$1::uuid`, assignment.ID, dispatchStatus)
+	if err != nil {
+		return err
+	}
+	if dispatchStatus == "completed" {
+		return nil
+	}
+	completionPayload, _ := json.Marshal(map[string]any{"source": "learning_runtime", "course_id": courseID, "session_id": sessionID})
+	_, err = a.db.Exec(`INSERT INTO public.governance_assignment_dispatch_events(assignment_id,execution_id,event_type,payload) SELECT $1::uuid,$2::uuid,'dispatch_awaiting_review',$3::jsonb WHERE NOT EXISTS (SELECT 1 FROM public.governance_assignment_dispatch_events WHERE assignment_id=$1::uuid AND execution_id=$2::uuid AND event_type='dispatch_awaiting_review')`, assignment.ID, sessionID, string(completionPayload))
+	return err
 }
 
 func aiProxyForLog(raw string) string {
@@ -262,7 +336,19 @@ func main() {
 	}
 
 	mux := http.NewServeMux()
-	mux.Handle("/api/v1/governance/", &httpapi.GovernanceHandler{})
+	governanceExecutors := governance.NewExecutorRegistry()
+	if err := governanceExecutors.Register("sissy", learningRuntimeGovernanceExecutor{app: app}); err != nil {
+		log.Fatalf("register Learning Runtime governance executor: %v", err)
+	}
+	governanceDispatch := governance.NewDispatchEngine(db, governanceExecutors)
+	if db != nil {
+		go func() {
+			if err := governanceDispatch.Run(context.Background(), 2*time.Second); err != nil && err != context.Canceled {
+				log.Printf("governance dispatch worker stopped: %v", err)
+			}
+		}()
+	}
+	mux.Handle("/api/v1/governance/", &httpapi.GovernanceHandler{DB: db, ParticipantID: "local-user", Dispatch: governanceDispatch})
 	aiService := ai.NewService(cfg.LLM, nil)
 	aiHandler := &httpapi.AIChatHandler{Service: aiService, ContextBuilder: &ai.ContextBuilder{DB: db}, DataAccess: &ai.DataAccess{DB: db}}
 	if db != nil {
@@ -550,6 +636,13 @@ func (a *learningApp) syncLearningRuntimeEvents(sessionID, courseID string, acti
 	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit runtime telemetry: %w", err)
+	}
+	for _, event := range events {
+		if event.Type == "course_completed" {
+			if err := a.completeGovernanceAssignmentFromRuntime(sessionID, courseID, event.Payload); err != nil {
+				log.Printf("complete Governance assignment from Learning Runtime session=%q course=%q: %v", sessionID, courseID, err)
+			}
+		}
 	}
 	return nil
 }

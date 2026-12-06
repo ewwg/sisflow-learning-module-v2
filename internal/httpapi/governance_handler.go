@@ -1,9 +1,11 @@
 package httpapi
 
 import (
+	"database/sql"
 	"encoding/json"
 	"io"
 	"net/http"
+	"strings"
 
 	"github.com/sisflow/learning-module/internal/governance"
 )
@@ -11,8 +13,11 @@ import (
 const maxGovernanceRequestBytes = 256 << 10
 
 type GovernanceHandler struct {
-	Registry *governance.Registry
-	Commands *governance.CommandRegistry
+	Registry      *governance.Registry
+	Commands      *governance.CommandRegistry
+	DB            *sql.DB
+	ParticipantID string // server-resolved single-user identity; never read from request JSON
+	Dispatch      *governance.DispatchEngine
 }
 
 func (h *GovernanceHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -28,15 +33,16 @@ func (h *GovernanceHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if commands == nil {
 		commands = governance.DefaultCommands()
 	}
-	switch r.URL.Path {
-	case "/api/v1/governance/contracts":
+	switch {
+	case r.URL.Path == "/api/v1/governance/contracts":
 		if r.Method != http.MethodGet {
 			w.Header().Set("Allow", http.MethodGet)
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
-		writeGovernanceJSON(w, http.StatusOK, map[string]any{"contract_version": governance.ContractVersion, "graphs": governance.Contracts(registry), "commands": commands.List(), "execution_enabled": false})
-	case "/api/v1/governance/graphs/validate":
+		executionEnabled := h.DB != nil && h.Dispatch != nil && h.Dispatch.Executors != nil && h.Dispatch.Executors.Count() > 0
+		writeGovernanceJSON(w, http.StatusOK, map[string]any{"contract_version": governance.ContractVersion, "graphs": governance.Contracts(registry), "commands": commands.List(), "execution_enabled": executionEnabled})
+	case r.URL.Path == "/api/v1/governance/graphs/validate":
 		if r.Method != http.MethodPost {
 			w.Header().Set("Allow", http.MethodPost)
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -52,7 +58,7 @@ func (h *GovernanceHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		writeGovernanceJSON(w, http.StatusOK, map[string]any{"valid": true, "graph_type": doc.GraphType, "graph_id": doc.ID, "version": doc.Version})
-	case "/api/v1/governance/workflows/resolve":
+	case r.URL.Path == "/api/v1/governance/workflows/resolve":
 		if r.Method != http.MethodPost {
 			w.Header().Set("Allow", http.MethodPost)
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -87,6 +93,238 @@ func (h *GovernanceHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		writeGovernanceJSON(w, http.StatusOK, map[string]any{"resolved": true, "transition": transition, "execution_performed": false})
+	case r.URL.Path == "/api/v1/governance/processes":
+		if r.Method != http.MethodPost {
+			w.Header().Set("Allow", http.MethodPost)
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		var input struct {
+			WorkflowID          string         `json:"workflow_id"`
+			WorkflowVersion     int            `json:"workflow_version"`
+			OrganizationID      string         `json:"organization_graph_id"`
+			OrganizationVersion int            `json:"organization_version"`
+			PolicyID            string         `json:"policy_graph_id"`
+			PolicyVersion       int            `json:"policy_version"`
+			Context             map[string]any `json:"context"`
+		}
+		if err := decodeGovernanceBody(w, r, &input); err != nil {
+			writeGovernanceError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		if h.DB == nil {
+			writeGovernanceError(w, http.StatusServiceUnavailable, "governance database is not configured")
+			return
+		}
+		participant := strings.TrimSpace(h.ParticipantID)
+		if participant == "" {
+			participant = "local-user"
+		}
+		process, err := governance.NewGraphStore(h.DB).StartProcessWithAuthority(r.Context(), input.WorkflowID, input.WorkflowVersion, input.OrganizationID, input.OrganizationVersion, input.PolicyID, input.PolicyVersion, participant, input.Context)
+		if err != nil {
+			writeGovernanceError(w, http.StatusForbidden, err.Error())
+			return
+		}
+		writeGovernanceJSON(w, http.StatusCreated, map[string]any{"process": process, "authorization_source": "pinned_graphs", "actor_id": participant})
+	case r.URL.Path == "/api/v1/governance/directives":
+		if r.Method != http.MethodPost {
+			w.Header().Set("Allow", http.MethodPost)
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		var input struct {
+			ProcessID string `json:"process_id"`
+			Title     string `json:"title"`
+			Body      string `json:"body"`
+		}
+		if err := decodeGovernanceBody(w, r, &input); err != nil {
+			writeGovernanceError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		if h.DB == nil {
+			writeGovernanceError(w, http.StatusServiceUnavailable, "governance database is not configured")
+			return
+		}
+		participant := strings.TrimSpace(h.ParticipantID)
+		if participant == "" {
+			participant = "local-user"
+		}
+		d, err := governance.NewGraphStore(h.DB).CreateDirective(r.Context(), input.ProcessID, participant, input.Title, input.Body)
+		if err != nil {
+			writeGovernanceError(w, http.StatusForbidden, err.Error())
+			return
+		}
+		writeGovernanceJSON(w, http.StatusCreated, map[string]any{"directive": d, "actor_id": participant})
+	case r.URL.Path == "/api/v1/governance/assignments":
+		if r.Method != http.MethodPost {
+			w.Header().Set("Allow", http.MethodPost)
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		var input struct {
+			DirectiveID  string                    `json:"directive_id"`
+			AssignedTo   string                    `json:"assigned_to"`
+			Title        string                    `json:"title"`
+			Instructions string                    `json:"instructions"`
+			Execution    *governance.ExecutionSpec `json:"execution,omitempty"`
+		}
+		if err := decodeGovernanceBody(w, r, &input); err != nil {
+			writeGovernanceError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		if h.DB == nil {
+			writeGovernanceError(w, http.StatusServiceUnavailable, "governance database is not configured")
+			return
+		}
+		participant := strings.TrimSpace(h.ParticipantID)
+		if participant == "" {
+			participant = "local-user"
+		}
+		a, err := governance.NewGraphStore(h.DB).CreateAssignmentWithExecution(r.Context(), input.DirectiveID, participant, input.AssignedTo, input.Title, input.Instructions, input.Execution)
+		if err != nil {
+			writeGovernanceError(w, http.StatusForbidden, err.Error())
+			return
+		}
+		writeGovernanceJSON(w, http.StatusCreated, map[string]any{"assignment": a, "actor_id": participant})
+	case strings.HasPrefix(r.URL.Path, "/api/v1/governance/assignments/") && strings.HasSuffix(r.URL.Path, "/acknowledge"):
+		if r.Method != http.MethodPost {
+			w.Header().Set("Allow", http.MethodPost)
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		if h.DB == nil {
+			writeGovernanceError(w, http.StatusServiceUnavailable, "governance database is not configured")
+			return
+		}
+		path := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/v1/governance/assignments/"), "/")
+		id := strings.TrimSuffix(path, "/acknowledge")
+		id = strings.Trim(id, "/")
+		if id == "" || strings.Contains(id, "/") {
+			http.NotFound(w, r)
+			return
+		}
+		var input struct{}
+		if err := decodeGovernanceBody(w, r, &input); err != nil {
+			writeGovernanceError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		participant := strings.TrimSpace(h.ParticipantID)
+		if participant == "" {
+			participant = "local-user"
+		}
+		a, err := governance.NewGraphStore(h.DB).AcknowledgeAssignment(r.Context(), id, participant)
+		if err != nil {
+			writeGovernanceError(w, http.StatusConflict, err.Error())
+			return
+		}
+		writeGovernanceJSON(w, http.StatusOK, map[string]any{"assignment": a, "actor_id": participant, "status_changed": false})
+	case strings.HasPrefix(r.URL.Path, "/api/v1/governance/assignments/") && strings.HasSuffix(r.URL.Path, "/dispatch"):
+		if r.Method != http.MethodGet {
+			w.Header().Set("Allow", http.MethodGet)
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		if h.DB == nil {
+			writeGovernanceError(w, http.StatusServiceUnavailable, "governance database is not configured")
+			return
+		}
+		if h.Dispatch == nil {
+			writeGovernanceError(w, http.StatusServiceUnavailable, "dispatch engine is not configured")
+			return
+		}
+		path := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/v1/governance/assignments/"), "/")
+		if !strings.HasSuffix(path, "/dispatch") {
+			http.NotFound(w, r)
+			return
+		}
+		id := strings.TrimSuffix(path, "/dispatch")
+		id = strings.Trim(id, "/")
+		if id == "" || strings.Contains(id, "/") {
+			http.NotFound(w, r)
+			return
+		}
+		status, err := h.Dispatch.GetStatus(r.Context(), id)
+		if err != nil {
+			writeGovernanceError(w, http.StatusNotFound, err.Error())
+			return
+		}
+		writeGovernanceJSON(w, http.StatusOK, status)
+	case strings.HasPrefix(r.URL.Path, "/api/v1/governance/assignments/"):
+		if r.Method != http.MethodPost {
+			w.Header().Set("Allow", http.MethodPost)
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		path := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/v1/governance/assignments/"), "/")
+		parts := strings.Split(path, "/")
+		if len(parts) != 2 || parts[0] == "" {
+			http.NotFound(w, r)
+			return
+		}
+		var input struct {
+			Result  json.RawMessage `json:"result"`
+			Comment string          `json:"comment"`
+		}
+		if err := decodeGovernanceBody(w, r, &input); err != nil {
+			writeGovernanceError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		if h.DB == nil {
+			writeGovernanceError(w, http.StatusServiceUnavailable, "governance database is not configured")
+			return
+		}
+		participant := strings.TrimSpace(h.ParticipantID)
+		if participant == "" {
+			participant = "local-user"
+		}
+		payload := map[string]any{}
+		if len(input.Result) > 0 {
+			payload["result"] = input.Result
+		}
+		if input.Comment != "" {
+			payload["comment"] = input.Comment
+		}
+		a, err := governance.NewGraphStore(h.DB).AssignmentAction(r.Context(), parts[0], participant, parts[1], payload)
+		if err != nil {
+			writeGovernanceError(w, http.StatusConflict, err.Error())
+			return
+		}
+		writeGovernanceJSON(w, http.StatusOK, map[string]any{"assignment": a, "actor_id": participant})
+	case strings.HasPrefix(r.URL.Path, "/api/v1/governance/processes/") && strings.HasSuffix(r.URL.Path, "/advance"):
+		if r.Method != http.MethodPost {
+			w.Header().Set("Allow", http.MethodPost)
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		path := strings.TrimPrefix(r.URL.Path, "/api/v1/governance/processes/")
+		processID := strings.TrimSuffix(path, "/advance")
+		processID = strings.Trim(processID, "/")
+		if processID == "" || strings.Contains(processID, "/") {
+			http.NotFound(w, r)
+			return
+		}
+		var input struct {
+			Command      string         `json:"command"`
+			ContextPatch map[string]any `json:"context_patch"`
+		}
+		if err := decodeGovernanceBody(w, r, &input); err != nil {
+			writeGovernanceError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		if h.DB == nil {
+			writeGovernanceError(w, http.StatusServiceUnavailable, "governance database is not configured")
+			return
+		}
+		participant := strings.TrimSpace(h.ParticipantID)
+		if participant == "" {
+			participant = "local-user"
+		}
+		process, err := governance.NewGraphStore(h.DB).AdvanceProcessWithAuthority(r.Context(), processID, participant, input.Command, input.ContextPatch)
+		if err != nil {
+			writeGovernanceError(w, http.StatusConflict, err.Error())
+			return
+		}
+		writeGovernanceJSON(w, http.StatusOK, map[string]any{"process": process, "authorization_source": "pinned_graphs", "actor_id": participant})
 	default:
 		http.NotFound(w, r)
 	}
