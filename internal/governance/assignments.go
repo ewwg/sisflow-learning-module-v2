@@ -437,18 +437,47 @@ func (s *GraphStore) AssignmentAction(ctx context.Context, assignmentID, actorID
 	if err = s.assignmentEventTx(ctx, tx, a.ID, event, actorID, payload); err != nil {
 		return Assignment{}, err
 	}
-	if action == "submit" && process.CurrentNode == "assignment" {
-		if _, err = advancePinnedProcessTx(ctx, tx, process.ID, actorID, workflow, s.Commands,
-			[]string{"workflow.advance"}, map[string]any{"source": "assignment_submission", "assignment_id": a.ID}); err != nil {
-			return Assignment{}, fmt.Errorf("advance Governance Process to execution on assignment submission: %w", err)
+	if action == "submit" {
+		commands := []string{}
+		switch process.CurrentNode {
+		case "assignment":
+			commands = append(commands, "workflow.advance")
+		case "execution":
+		default:
+			return Assignment{}, fmt.Errorf("assignment result can only be submitted while the parent Governance Process is at assignment or execution (current=%q)", process.CurrentNode)
 		}
-	} else if action == "submit" && process.CurrentNode != "execution" {
-		return Assignment{}, fmt.Errorf("assignment result can only be submitted while the parent Governance Process is at execution (current=%q)", process.CurrentNode)
+		if process.GraphVersion >= 3 {
+			// Workflow v3 models result review as a real parent-process stage.
+			// Keep both transitions in the same transaction as assignment and
+			// dispatch updates so the state machines cannot drift apart.
+			commands = append(commands, "assignment.submit_result")
+		}
+		if len(commands) > 0 {
+			if _, err = advancePinnedProcessTx(ctx, tx, process.ID, actorID, workflow, s.Commands,
+				commands, map[string]any{"source": "assignment_submission", "assignment_id": a.ID}); err != nil {
+				return Assignment{}, fmt.Errorf("advance Governance Process after assignment submission: %w", err)
+			}
+		}
+	}
+	if action == "return" && process.GraphVersion >= 3 {
+		if process.CurrentNode != "report" {
+			return Assignment{}, fmt.Errorf("assignment result can only be returned while the parent Governance Process is at report (current=%q)", process.CurrentNode)
+		}
+		if _, err = advancePinnedProcessTx(ctx, tx, process.ID, actorID, workflow, s.Commands,
+			[]string{"assignment.review_result"}, map[string]any{"source": "assignment_review", "assignment_id": a.ID, "review_action": "return"}); err != nil {
+			return Assignment{}, fmt.Errorf("return Governance Process to execution after assignment review: %w", err)
+		}
 	}
 	if action == "approve" {
+		commands := []string{"assignment.submit_result", "workflow.advance", "process.complete"}
+		if process.GraphVersion >= 3 {
+			if process.CurrentNode != "report" {
+				return Assignment{}, fmt.Errorf("assignment result can only be approved while the parent Governance Process is at report (current=%q)", process.CurrentNode)
+			}
+			commands = []string{"workflow.advance", "process.complete"}
+		}
 		if _, err = advancePinnedProcessTx(ctx, tx, process.ID, actorID, workflow, s.Commands,
-			[]string{"assignment.submit_result", "workflow.advance", "process.complete"},
-			map[string]any{"source": "assignment_review", "assignment_id": a.ID, "review_action": "approve"}); err != nil {
+			commands, map[string]any{"source": "assignment_review", "assignment_id": a.ID, "review_action": "approve"}); err != nil {
 			return Assignment{}, fmt.Errorf("complete Governance Process after assignment approval: %w", err)
 		}
 	}

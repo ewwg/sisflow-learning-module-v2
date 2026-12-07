@@ -18,8 +18,13 @@ func TestRestartAssignmentDispatchCycleAllocatesFreshExecutionID(t *testing.T) {
 	mock.ExpectQuery(regexp.QuoteMeta(`SELECT execution_id::text FROM public.governance_assignment_dispatch WHERE assignment_id=$1::uuid FOR UPDATE`)).
 		WithArgs("assignment-1").
 		WillReturnRows(sqlmock.NewRows([]string{"execution_id"}).AddRow("old-execution"))
+	mock.ExpectExec(regexp.QuoteMeta(`UPDATE public.governance_assignments
+		SET acknowledged_at=NULL,acknowledged_by=NULL,started_at=NULL,started_by=NULL,updated_at=now()
+		WHERE id=$1::uuid`)).
+		WithArgs("assignment-1").
+		WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectQuery(regexp.QuoteMeta(`UPDATE public.governance_assignment_dispatch
-		SET status='pending', execution_id=gen_random_uuid(), attempts=0,
+		SET status='awaiting_user', execution_id=gen_random_uuid(), attempts=0,
 		    available_at=now(), locked_until=NULL, last_error=NULL, updated_at=now()
 		WHERE assignment_id=$1::uuid RETURNING execution_id::text`)).
 		WithArgs("assignment-1").

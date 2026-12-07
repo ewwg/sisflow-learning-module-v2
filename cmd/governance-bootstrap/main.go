@@ -63,6 +63,7 @@ func main() {
 	items := []example{
 		{file: "organization.example.json", kind: governance.GraphOrganization},
 		{file: "workflow.example.json", kind: governance.GraphWorkflow},
+		{file: "workflow-v3.example.json", kind: governance.GraphWorkflow},
 		{file: "policy.example.json", kind: governance.GraphPolicy},
 	}
 
