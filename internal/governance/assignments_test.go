@@ -38,7 +38,7 @@ func TestResolveAssignmentActionMapsCommandsWithoutHardcodingNextState(t *testin
 	}
 }
 
-func TestExecutionDoesNotRequireAcknowledgement(t *testing.T) {
+func TestAssignmentActionMappingIsSeparateFromUserStartGate(t *testing.T) {
 	a := Assignment{ID: "a1", AssignedTo: "agent-1", Status: "assigned"}
 	if _, _, err := resolveAssignmentAction("submit", a, "agent-1", map[string]any{"result": "ok"}); err != nil {
 		t.Fatalf("execution must not depend on acknowledgement: %v", err)
@@ -57,5 +57,8 @@ func TestAssignmentCommandRegistryUsesAcknowledgementNotAccept(t *testing.T) {
 	}
 	if _, ok := commands.Lookup("assignment.acknowledge"); !ok {
 		t.Fatal("assignment.acknowledge must be registered")
+	}
+	if _, ok := commands.Lookup("assignment.start"); !ok {
+		t.Fatal("assignment.start must be registered")
 	}
 }

@@ -2,59 +2,45 @@
 
 ## Purpose and boundary
 
-This stage adds a durable dispatch mechanism for Governance Assignments and a server-side executor adapter contract. It does not invent an executor for any domain. Learning Runtime, Practice, Reflection, and other domain components remain independent; an adapter must be explicitly registered by trusted server code before an Organization participant can receive work.
+Governance Assignments are dispatched only to an Executor registered by trusted server code. The current server registers the Learning Runtime adapter for the Organization participant `sissy`. The adapter does not create a second runtime or persistence subsystem; it uses the existing Learning Runtime and its durable action journal.
 
-The existing `/api/v1/assignments/execute` endpoint is the Core-to-LearningRuntime hand-off for its own assignment-item contract. It is not silently treated as a Governance Assignment adapter: Governance Assignment instructions do not currently define the required `assignment_item_id`, `user_id`, `session_id`, `course_id`, and `course_version` mapping. A future adapter must define and validate that mapping explicitly.
+SisFlow currently runs in a trusted single-user environment. Governance HTTP handlers use the server-configured `local-user` identity; this is the intended deployment model for this project, not a multi-user authentication boundary.
 
-## Components
+## Execution contract
 
-- `ExecutorRegistry`: maps an Organization participant ID to a server-registered `Executor` implementation. Registration is code/configuration only; there is no client registration endpoint.
-- `Executor`: accepts an `ExecutionRequest` containing a stable `execution_id` and immutable Assignment snapshot.
-- `ExecutionOutcome`: exactly one of `result`, `blocked_reason`, or `clarification_question`.
-- `DispatchEngine`: claims eligible outbox rows, starts execution, and records the outcome through the existing Assignment Lifecycle service.
-- PostgreSQL outbox: one dispatch row per newly created Assignment, created by a trigger in the same transaction.
-- Dispatch audit: append-only events for retries and dispatch outcomes.
+A Learning Runtime assignment includes:
 
-## Dispatch lifecycle
+```json
+{
+  "execution": {
+    "assignment_item_id": "ex-a-line",
+    "course_id": "skirt-silhouette-mvp",
+    "course_version": "1.1.0"
+  }
+}
+```
 
-`assignment created → pending → processing → awaiting_review | waiting_resolution | failed`
+`assignment_item_id` is the exercise ID declared by exactly one unit in the published course. The adapter uses `learningApp.LaunchTask` to resolve that exercise to its unit, journal the Runtime jump, and return the opened exercise. Unknown or ambiguous exercise IDs are rejected. The `execution_id` is the Runtime activity session ID and the task-instance idempotency key.
 
-1. Assignment creation inserts a durable dispatch row in the same database transaction.
-2. The worker claims only rows whose `assigned_to` has an Executor registered by trusted server code. Claims use `FOR UPDATE SKIP LOCKED` and a lease.
-3. The worker accepts an `assigned` Assignment as the assigned participant, after the normal pinned Organization/Policy authorization checks.
-4. The Executor receives the stable `execution_id`. Repeated calls with the same ID are possible after a crash/lease expiry; adapters MUST be idempotent for that ID.
-5. A `result` is submitted through Assignment Lifecycle and becomes `result_submitted`; dispatch status becomes `awaiting_review`. The executor cannot approve its own result.
-6. A `blocked_reason` or `clarification_question` moves the Assignment into the existing exception path and dispatch status becomes `waiting_resolution`.
-7. Adapter errors and invalid outcomes use exponential retry backoff. After the configured maximum attempt count, dispatch is marked `failed` for operator review.
+## Parent Workflow integration
 
-Crash recovery recognizes already-applied Assignment states (`result_submitted`, `blocked`, `clarification_requested`) and closes the dispatch record without rerunning the executor.
+1. A process is created at the Workflow Graph entry node `order`.
+2. The owner advances it through `analysis` and to `directive`; a directive may be issued only at the `directive` node.
+3. Creating an assignment resolves the parent transition `directive → assignment` with `assignment.create`, in the same transaction as the assignment insert. The assignment's own lifecycle separately resolves `assignment → assigned`.
+4. Dispatch advances the parent process `assignment → execution` once before invoking the executor. Retries are idempotent while the process remains at `execution`.
+5. Returning a result leaves the parent process at `execution` while a new assignment execution cycle starts.
+6. Approval resolves the parent path `execution → report → evaluation → finished` in the same transaction as assignment completion.
 
-## API
+The published Workflow Graph v2 is not modified. The existing graph already contains the required parent transitions.
 
-- `GET /api/v1/governance/assignments/{id}/dispatch` — read dispatch status, attempts, stable execution ID, next availability, and last error.
+## Execution cycles and stale events
 
-Existing Assignment lifecycle endpoints remain the only public mutation interface. No public endpoint can register an Executor or impersonate an assigned agent.
+The dispatch row holds the active `execution_id`. A return or blocker/clarification resolution generates a new UUID and resets dispatch attempts. The old Runtime session remains in history. For an item-scoped assignment, a `screen_completed` event is accepted only when its session ID equals the current dispatch `execution_id`, its Unit ID matches the Unit resolved from the immutable exercise ID, and its payload records a correct, non-skipped completion. Course-scoped assignments continue to use `course_completed`. Course, version and exercise metadata must also match the immutable Assignment execution specification. Late events from an older cycle are ignored.
 
-## Runtime integration
+Retries within one cycle reuse the same `execution_id`; the Runtime journal makes the exercise jump idempotent. A new review-return cycle always gets a different ID and therefore a fresh Runtime session.
 
-The server constructs an empty `ExecutorRegistry` and starts the polling worker. With no registered adapters, the worker is intentionally inert: pending dispatch rows remain pending. This is not a claim that AI agents or domain engines are already executing Governance Assignments. A later integration stage must register explicit adapters and provide trusted identity/configuration for them.
+## Verification scope
 
-## Migration
-
-Apply `20261206_07_governance_dispatch_engine.sql` after `20261206_06_governance_assignments.sql`. The migration creates the outbox and append-only dispatch audit, then adds a trigger for newly created assignments. Existing assignments are not backfilled automatically.
-
-## Deliberate limits
-
-- No default AI executor or LLM tool execution.
-- No automatic mapping from Governance Assignment text to Learning Runtime course/task parameters.
-- No notification delivery, SLA/deadline engine, or human approval automation.
-- No changes to CourseGraph, Learning Runtime, Practice, Reflection, or course JSON.
-- No new role data-access matrix and no multi-user/tenant architecture.
-- The current HTTP actor remains server-configured `local-user`; this stage does not create an authenticated external agent callback channel.
-
-## Verification
-
-- Isolated Go 1.23 tests for Governance and HTTP API packages pass.
-- `gofmt` passes for changed Go files.
-- Full project tests/build are not run because `go.mod` requires Go 1.26 and the available local toolchain is Go 1.23.2.
-- PostgreSQL migration execution/integration is not run in this environment.
+- Unit coverage verifies exact exercise-to-unit resolution and idempotent task launch through the existing Runtime journal.
+- Governance Workflow tests verify the parent transition path and assignment lifecycle path.
+- PostgreSQL-specific behavior requires running the project integration tests against a dedicated `SISFLOW_TEST_DATABASE_URL`; this patch does not execute migrations or mutate a live database.

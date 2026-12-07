@@ -172,6 +172,7 @@ func DefaultCommands() *CommandRegistry {
 	items := []CommandDescriptor{
 		{ID: "assignment.create", Description: "Create a management assignment"},
 		{ID: "assignment.acknowledge", Description: "Record that the assigned executor has seen the assignment"},
+		{ID: "assignment.start", Description: "Release an acknowledged assignment to its registered executor"},
 		{ID: "assignment.report_blocked", Description: "Report that an assignment is blocked"},
 		{ID: "assignment.request_clarification", Description: "Request clarification for an assignment"},
 		{ID: "assignment.submit_result", Description: "Submit an assignment result"},

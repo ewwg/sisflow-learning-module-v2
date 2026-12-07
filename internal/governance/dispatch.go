@@ -173,6 +173,7 @@ func (e *DispatchEngine) claim(ctx context.Context, participantID string) (dispa
 		JOIN public.governance_assignments a ON a.id=q.assignment_id
 		WHERE q.status IN ('pending','processing') AND q.available_at<=now()
 		  AND (q.locked_until IS NULL OR q.locked_until<now()) AND a.assigned_to=$1
+		  AND a.started_at IS NOT NULL
 		ORDER BY q.available_at,q.created_at
 		LIMIT 1 FOR UPDATE OF q SKIP LOCKED`, participantID).Scan(&c.AssignmentID, &c.ParticipantID, &c.ExecutionID, &c.Attempts)
 	if err != nil {
@@ -208,6 +209,9 @@ func (e *DispatchEngine) executeClaim(ctx context.Context, c dispatchClaim) erro
 	}
 	if assignment.Status != "assigned" && assignment.Status != "accepted" {
 		return e.finishClaim(ctx, c, "not_dispatchable", fmt.Sprintf("assignment status is %s", assignment.Status))
+	}
+	if err := e.Store.EnsureProcessExecutionStage(ctx, assignment.ProcessID); err != nil {
+		return e.retryClaim(ctx, c, fmt.Errorf("advance parent Governance Process to execution: %w", err))
 	}
 	executor, ok := e.Executors.lookup(c.ParticipantID)
 	if !ok {
@@ -263,18 +267,37 @@ func (e *DispatchEngine) finishClaim(ctx context.Context, c dispatchClaim, statu
 		return err
 	}
 	defer tx.Rollback()
-	_, err = tx.ExecContext(ctx, `UPDATE public.governance_assignment_dispatch SET status=$2,last_error=NULLIF($3,''),locked_until=NULL,updated_at=now() WHERE assignment_id=$1::uuid`, c.AssignmentID, status, message)
+	result, err := tx.ExecContext(ctx, `UPDATE public.governance_assignment_dispatch
+		SET status=$2,last_error=NULLIF($3,''),locked_until=NULL,updated_at=now()
+		WHERE assignment_id=$1::uuid AND execution_id=$4::uuid
+		  AND (status='processing' OR status=$2)`, c.AssignmentID, status, message, c.ExecutionID)
 	if err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO public.governance_assignment_dispatch_events(assignment_id,execution_id,event_type,payload) VALUES($1::uuid,$2::uuid,$3,$4::jsonb)`, c.AssignmentID, c.ExecutionID, "dispatch_"+status, mustJSON(map[string]any{"message": message, "attempt": c.Attempts}))
+	updated, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if updated == 0 {
+		// The claim belongs to a superseded execution cycle or the assignment
+		// advanced while the executor was running. Never overwrite that state.
+		return tx.Commit()
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO public.governance_assignment_dispatch_events(assignment_id,execution_id,event_type,payload)
+		SELECT $1::uuid,$2::uuid,$3,$4::jsonb
+		WHERE NOT EXISTS (
+			SELECT 1 FROM public.governance_assignment_dispatch_events
+			WHERE assignment_id=$1::uuid AND execution_id=$2::uuid AND event_type=$3
+		)`, c.AssignmentID, c.ExecutionID, "dispatch_"+status, mustJSON(map[string]any{"message": message, "attempt": c.Attempts}))
 	if err != nil {
 		return err
 	}
 	return tx.Commit()
 }
 func (e *DispatchEngine) releaseClaim(ctx context.Context, c dispatchClaim, cause error) error {
-	_, err := e.DB.ExecContext(ctx, `UPDATE public.governance_assignment_dispatch SET status='pending',locked_until=NULL,last_error=$2,updated_at=now() WHERE assignment_id=$1::uuid`, c.AssignmentID, cause.Error())
+	_, err := e.DB.ExecContext(ctx, `UPDATE public.governance_assignment_dispatch
+		SET status='pending',locked_until=NULL,last_error=$2,updated_at=now()
+		WHERE assignment_id=$1::uuid AND execution_id=$3::uuid AND status='processing'`, c.AssignmentID, cause.Error(), c.ExecutionID)
 	return err
 }
 func (e *DispatchEngine) retryClaim(ctx context.Context, c dispatchClaim, cause error) error {
@@ -291,9 +314,18 @@ func (e *DispatchEngine) retryClaim(ctx context.Context, c dispatchClaim, cause 
 		return err
 	}
 	defer tx.Rollback()
-	_, err = tx.ExecContext(ctx, `UPDATE public.governance_assignment_dispatch SET status='pending',available_at=now()+($2 * interval '1 second'),locked_until=NULL,last_error=$3,updated_at=now() WHERE assignment_id=$1::uuid`, c.AssignmentID, int(delay.Seconds()), cause.Error())
+	result, err := tx.ExecContext(ctx, `UPDATE public.governance_assignment_dispatch
+		SET status='pending',available_at=now()+($2 * interval '1 second'),locked_until=NULL,last_error=$3,updated_at=now()
+		WHERE assignment_id=$1::uuid AND execution_id=$4::uuid AND status='processing'`, c.AssignmentID, int(delay.Seconds()), cause.Error(), c.ExecutionID)
 	if err != nil {
 		return err
+	}
+	updated, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if updated == 0 {
+		return tx.Commit()
 	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO public.governance_assignment_dispatch_events(assignment_id,execution_id,event_type,payload) VALUES($1::uuid,$2::uuid,'dispatch_retry_scheduled',$3::jsonb)`, c.AssignmentID, c.ExecutionID, mustJSON(map[string]any{"error": cause.Error(), "attempt": c.Attempts, "delay_seconds": int(delay.Seconds())}))
 	if err != nil {

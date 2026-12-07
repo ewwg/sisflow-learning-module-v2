@@ -20,6 +20,14 @@
       "priority": 100
     },
     {
+      "id": "executor-can-start-assignment",
+      "subject_role": "executor",
+      "command": "assignment.start",
+      "resource": "assignment.*",
+      "effect": "allow",
+      "priority": 100
+    },
+    {
       "id": "executor-can-report-blockage",
       "subject_role": "executor",
       "command": "assignment.report_blocked",

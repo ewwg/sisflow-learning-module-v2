@@ -11,6 +11,8 @@ import { NavLink, Link, useLocation } from "react-router-dom";
 
 
 const NAV_ITEMS = [
+    { to: "/assignments", label: "Мои назначения", icon: "clipboard" },
+    { to: "/calendar", label: "Календарь обучения", icon: "calendar" },
     { to: "/ai", label: "AI-куратор", icon: "sparkle" },
     { to: "/lessons", label: "Lessons", icon: "book" },
     { to: "/progress", label: "Analytics", icon: "chart" },
@@ -18,6 +20,7 @@ const NAV_ITEMS = [
     { to: "/practice", label: "Practice", icon: "edit", badge: "Hotspot" },
     { to: "/learning", label: "Learning Path", icon: "cap" },
     { to: "/course-graph", label: "Граф курса", icon: "chart" },
+    { to: "/course-authoring", label: "Конструктор курсов", icon: "edit" },
     { to: "/kb", label: "База знаний", icon: "book" },
     { to: "/settings", label: "Settings", icon: "settings" },
 ];

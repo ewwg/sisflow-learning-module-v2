@@ -78,6 +78,26 @@ func TestAdaptiveTaskLauncherUsesExistingRuntimeAndJournal(t *testing.T) {
 		t.Fatalf("retry Runtime response changed:\nfirst=%s\nretry=%s", response, retry)
 	}
 
+	// A dispatch retry can arrive after the learner has navigated. The
+	// idempotency response must retain the original assigned exercise target.
+	if _, err := app.sessions[key].Runtime.HandleAction(learningruntime.ActionJump, learningruntime.ActionInput{Answer: "u-straight"}); err != nil {
+		t.Fatalf("navigate after task launch: %v", err)
+	}
+	lateRetry, err := app.LaunchTask(context.Background(), "activity-session", "skirt-silhouette-mvp", "ex-a-line", "task-instance-1")
+	if err != nil {
+		t.Fatalf("late idempotent retry: %v", err)
+	}
+	var lateDecoded struct {
+		TaskExerciseID string `json:"task_exercise_id"`
+		TaskUnitID     string `json:"task_unit_id"`
+	}
+	if err := json.Unmarshal(lateRetry, &lateDecoded); err != nil {
+		t.Fatalf("decode late retry: %v", err)
+	}
+	if lateDecoded.TaskExerciseID != "ex-a-line" || lateDecoded.TaskUnitID != "u-q-a-line" {
+		t.Fatalf("late retry lost original exercise target: %+v", lateDecoded)
+	}
+
 	// A fresh application instance restores the same course position from the
 	// existing session journal, with no adaptive-specific runtime storage.
 	reloaded := &learningApp{

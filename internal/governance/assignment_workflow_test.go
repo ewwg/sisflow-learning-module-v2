@@ -24,6 +24,13 @@ func TestPublishedExampleWorkflowDefinesAssignmentLifecycle(t *testing.T) {
 		context       map[string]any
 		want          string
 	}{
+		// Parent Governance Process path.
+		{"directive", "assignment.create", nil, "assignment"},
+		{"assignment", "workflow.advance", nil, "execution"},
+		{"execution", "assignment.submit_result", nil, "report"},
+		{"report", "workflow.advance", nil, "evaluation"},
+		{"evaluation", "process.complete", nil, "finished"},
+		// Assignment's own lifecycle.
 		{"assignment", "assignment.create", nil, "assigned"},
 		{"assigned", "assignment.report_blocked", nil, "blocked"},
 		{"blocked", "assignment.resolve_blocker", nil, "assigned"},

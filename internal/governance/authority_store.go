@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 )
 
 // StartProcessWithAuthority loads all three published graph versions inside one
@@ -126,6 +127,36 @@ func (s *GraphStore) AdvanceProcessWithAuthority(ctx context.Context, processID,
 	attributes := map[string]any{"process_id": processID, "workflow_id": p.GraphID}
 	// Existing AdvanceProcess performs the row lock and atomic transition/event write.
 	return s.AdvanceProcess(ctx, processID, command, principal, policy, resource, attributes, contextPatch)
+}
+
+// EnsureProcessExecutionStage moves a pinned process from assignment to
+// execution exactly once. Repeated dispatch retries are idempotent when the
+// process is already at execution.
+func (s *GraphStore) EnsureProcessExecutionStage(ctx context.Context, processID string) error {
+	process, err := s.GetProcess(ctx, processID)
+	if err != nil {
+		return err
+	}
+	if process.CurrentNode == "execution" {
+		return nil
+	}
+	if process.CurrentNode != "assignment" {
+		return fmt.Errorf("Governance Process %s must be at assignment or execution before dispatch (current=%q)", processID, process.CurrentNode)
+	}
+	if strings.TrimSpace(process.CreatedBy) == "" {
+		return fmt.Errorf("Governance Process %s has no trusted creator for dispatch transition", processID)
+	}
+	_, err = s.AdvanceProcessWithAuthority(ctx, processID, process.CreatedBy, "workflow.advance", nil)
+	if err != nil {
+		// Another dispatch retry may have won the transition between the read
+		// and update. Accept only the exact target node as an idempotent result.
+		latest, readErr := s.GetProcess(ctx, processID)
+		if readErr == nil && latest.Status == "running" && latest.CurrentNode == "execution" {
+			return nil
+		}
+		return err
+	}
+	return nil
 }
 
 func loadGraphTx(ctx context.Context, tx *sql.Tx, kind GraphType, id string, version int, publishedOnly bool, s *GraphStore) (Document, error) {

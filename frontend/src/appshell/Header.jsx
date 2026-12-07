@@ -8,6 +8,7 @@ import { useNavigate } from "react-router-dom";
 
 function headerInfo(pathname) {
     if (pathname === "/lessons") return { title: "Каталог уроков и теорий" };
+    if (pathname === "/course-authoring") return { title: "Конструктор курсов" };
     if (pathname === "/progress") return { title: "Прогресс" };
     if (pathname === "/practice") return { title: "Упражнения" };
     if (pathname === "/settings") return { title: "Настройки" };

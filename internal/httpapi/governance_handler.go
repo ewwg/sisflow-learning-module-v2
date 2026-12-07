@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/sisflow/learning-module/internal/governance"
 )
@@ -16,7 +17,8 @@ type GovernanceHandler struct {
 	Registry      *governance.Registry
 	Commands      *governance.CommandRegistry
 	DB            *sql.DB
-	ParticipantID string // server-resolved single-user identity; never read from request JSON
+	ParticipantID string // server-resolved Governance actor (local-user); never read from request JSON
+	AssigneeID    string // server-resolved participant inbox identity (sissy); never read from request JSON
 	Dispatch      *governance.DispatchEngine
 }
 
@@ -156,17 +158,36 @@ func (h *GovernanceHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		writeGovernanceJSON(w, http.StatusCreated, map[string]any{"directive": d, "actor_id": participant})
 	case r.URL.Path == "/api/v1/governance/assignments":
+		if r.Method == http.MethodGet {
+			if h.DB == nil {
+				writeGovernanceError(w, http.StatusServiceUnavailable, "governance database is not configured")
+				return
+			}
+			assignee := strings.TrimSpace(h.AssigneeID)
+			if assignee == "" {
+				assignee = "sissy"
+			}
+			items, err := governance.NewGraphStore(h.DB).ListAssignmentsForParticipant(r.Context(), assignee)
+			if err != nil {
+				writeGovernanceError(w, http.StatusInternalServerError, err.Error())
+				return
+			}
+			writeGovernanceJSON(w, http.StatusOK, map[string]any{"assignments": items, "participant_id": assignee})
+			return
+		}
 		if r.Method != http.MethodPost {
-			w.Header().Set("Allow", http.MethodPost)
+			w.Header().Set("Allow", "GET, POST")
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
 		var input struct {
-			DirectiveID  string                    `json:"directive_id"`
-			AssignedTo   string                    `json:"assigned_to"`
-			Title        string                    `json:"title"`
-			Instructions string                    `json:"instructions"`
-			Execution    *governance.ExecutionSpec `json:"execution,omitempty"`
+			DirectiveID              string                    `json:"directive_id"`
+			AssignedTo               string                    `json:"assigned_to"`
+			Title                    string                    `json:"title"`
+			Instructions             string                    `json:"instructions"`
+			Execution                *governance.ExecutionSpec `json:"execution,omitempty"`
+			DeadlineAt               *time.Time                `json:"deadline_at,omitempty"`
+			EstimatedDurationMinutes *int                      `json:"estimated_duration_minutes,omitempty"`
 		}
 		if err := decodeGovernanceBody(w, r, &input); err != nil {
 			writeGovernanceError(w, http.StatusBadRequest, err.Error())
@@ -180,7 +201,7 @@ func (h *GovernanceHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if participant == "" {
 			participant = "local-user"
 		}
-		a, err := governance.NewGraphStore(h.DB).CreateAssignmentWithExecution(r.Context(), input.DirectiveID, participant, input.AssignedTo, input.Title, input.Instructions, input.Execution)
+		a, err := governance.NewGraphStore(h.DB).CreateAssignmentWithExecution(r.Context(), input.DirectiveID, participant, input.AssignedTo, input.Title, input.Instructions, input.Execution, governance.AssignmentPlan{DeadlineAt: input.DeadlineAt, EstimatedDurationMinutes: input.EstimatedDurationMinutes})
 		if err != nil {
 			writeGovernanceError(w, http.StatusForbidden, err.Error())
 			return
@@ -208,16 +229,96 @@ func (h *GovernanceHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			writeGovernanceError(w, http.StatusBadRequest, err.Error())
 			return
 		}
-		participant := strings.TrimSpace(h.ParticipantID)
-		if participant == "" {
-			participant = "local-user"
+		actor := strings.TrimSpace(h.ParticipantID)
+		if actor == "" {
+			actor = "local-user"
 		}
-		a, err := governance.NewGraphStore(h.DB).AcknowledgeAssignment(r.Context(), id, participant)
+		participant := strings.TrimSpace(h.AssigneeID)
+		if participant == "" {
+			participant = "sissy"
+		}
+		a, err := governance.NewGraphStore(h.DB).AcknowledgeAssignment(r.Context(), id, actor, participant)
 		if err != nil {
 			writeGovernanceError(w, http.StatusConflict, err.Error())
 			return
 		}
-		writeGovernanceJSON(w, http.StatusOK, map[string]any{"assignment": a, "actor_id": participant, "status_changed": false})
+		writeGovernanceJSON(w, http.StatusOK, map[string]any{"assignment": a, "actor_id": actor, "participant_id": participant, "status_changed": false})
+	case strings.HasPrefix(r.URL.Path, "/api/v1/governance/assignments/") && strings.HasSuffix(r.URL.Path, "/start"):
+		if r.Method != http.MethodPost {
+			w.Header().Set("Allow", http.MethodPost)
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		if h.DB == nil {
+			writeGovernanceError(w, http.StatusServiceUnavailable, "governance database is not configured")
+			return
+		}
+		path := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/v1/governance/assignments/"), "/")
+		id := strings.TrimSuffix(path, "/start")
+		id = strings.Trim(id, "/")
+		if id == "" || strings.Contains(id, "/") {
+			http.NotFound(w, r)
+			return
+		}
+		var input struct{}
+		if err := decodeGovernanceBody(w, r, &input); err != nil {
+			writeGovernanceError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		actor := strings.TrimSpace(h.ParticipantID)
+		if actor == "" {
+			actor = "local-user"
+		}
+		participant := strings.TrimSpace(h.AssigneeID)
+		if participant == "" {
+			participant = "sissy"
+		}
+		a, err := governance.NewGraphStore(h.DB).StartAssignment(r.Context(), id, actor, participant)
+		if err != nil {
+			writeGovernanceError(w, http.StatusConflict, err.Error())
+			return
+		}
+		writeGovernanceJSON(w, http.StatusAccepted, map[string]any{"assignment": a, "actor_id": actor, "participant_id": participant, "dispatch_released": true})
+	case strings.HasPrefix(r.URL.Path, "/api/v1/governance/assignments/") && strings.HasSuffix(r.URL.Path, "/schedule-slots"):
+		if r.Method != http.MethodPost {
+			w.Header().Set("Allow", http.MethodPost)
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		if h.DB == nil {
+			writeGovernanceError(w, http.StatusServiceUnavailable, "governance database is not configured")
+			return
+		}
+		path := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/v1/governance/assignments/"), "/")
+		id := strings.TrimSuffix(path, "/schedule-slots")
+		id = strings.Trim(id, "/")
+		if id == "" || strings.Contains(id, "/") {
+			http.NotFound(w, r)
+			return
+		}
+		var input struct {
+			StartsAt        time.Time `json:"starts_at"`
+			DurationMinutes int       `json:"duration_minutes"`
+			ScheduleMode    string    `json:"schedule_mode"`
+		}
+		if err := decodeGovernanceBody(w, r, &input); err != nil {
+			writeGovernanceError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		participant := strings.TrimSpace(h.AssigneeID)
+		if participant == "" {
+			participant = "sissy"
+		}
+		actor := strings.TrimSpace(h.ParticipantID)
+		if actor == "" {
+			actor = "local-user"
+		}
+		slot, err := governance.NewGraphStore(h.DB).CreateAssignmentScheduleSlot(r.Context(), id, participant, actor, input.StartsAt, input.DurationMinutes, input.ScheduleMode)
+		if err != nil {
+			writeGovernanceError(w, http.StatusConflict, err.Error())
+			return
+		}
+		writeGovernanceJSON(w, http.StatusCreated, map[string]any{"slot": slot})
 	case strings.HasPrefix(r.URL.Path, "/api/v1/governance/assignments/") && strings.HasSuffix(r.URL.Path, "/dispatch"):
 		if r.Method != http.MethodGet {
 			w.Header().Set("Allow", http.MethodGet)

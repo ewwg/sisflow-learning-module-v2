@@ -16,6 +16,10 @@ The intervention feedback migration has a foreign key to `ai_interventions`, so 
 11. `20261206_07_governance_dispatch_engine.sql`
 12. `20261206_08_assignment_acknowledgement.sql`
 13. `20261206_09_governance_assignment_learning_runtime.sql`
+14. `20261206_10_governance_authority_versions_check.sql`
+15. `20261206_11_governance_execution_cycles.sql`
+16. `20261206_12_governance_assignment_schedule.sql`
+17. `20261206_13_governance_user_initiated_execution.sql`
 
 The SQL statements of the supplied migrations are preserved; CRLF line endings were normalized to LF. The three AI intervention-related filenames are prefixed to guarantee the FK dependency order. Check the target database's migration ledger before applying; do not blindly rerun non-idempotent migrations.
 
@@ -23,3 +27,7 @@ The Authority Process Pinning migration adds nullable Organization/Policy graph-
 
 
 `20261206_07_governance_dispatch_engine.sql` adds the durable dispatch outbox, lease/retry state and append-only dispatch audit. A trigger enqueues new assignments transactionally. Existing assignments are not backfilled. The worker only claims assignments whose assignee has an Executor registered by trusted server code. The Learning Runtime adapter is registered under `execution-layer` in the server.
+
+`20261206_11_governance_execution_cycles.sql` extends the append-only dispatch event contract for explicit execution restarts. Returning an assignment or resolving a blocker/clarification allocates a fresh `execution_id` and resets dispatch attempts; older Runtime sessions are treated as superseded and cannot submit a result for the new cycle.
+
+`20261206_13_governance_user_initiated_execution.sql` adds the explicit user-start gate. Newly created and not-yet-started assignments remain `awaiting_user`; the Dispatch worker claims only assignments with `started_at` set. A return or blocker/clarification resolution resets acknowledgement and start, requiring the participant to acknowledge and start the new execution cycle explicitly. Stop the old Dispatch worker before applying this migration. Legacy sessions already in `execution_started` are preserved and remain resumable.

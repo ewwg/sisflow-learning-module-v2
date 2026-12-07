@@ -746,7 +746,19 @@ func (r *LearningRuntime) moveNextWithContext(
 	}
 
 	if r.Metrics != nil {
-		r.Metrics.LogEvent("screen_completed", oldUnit.ID, nil)
+		completion := map[string]any{
+			"unitType": oldUnit.Type,
+			"skipped":  ctx.Skipped,
+		}
+		if oldUnit.Exercise != nil {
+			completion["exerciseId"] = *oldUnit.Exercise
+			if ctx.LastEvaluationCorrect != nil {
+				completion["lastAnswerCorrect"] = *ctx.LastEvaluationCorrect
+			} else if correct, hasAnswer := r.Progress.LastAnswerCorrect(oldUnit.ID); hasAnswer {
+				completion["lastAnswerCorrect"] = correct
+			}
+		}
+		r.Metrics.LogEvent("screen_completed", oldUnit.ID, completion)
 	}
 
 	if r.Course.IsFinished() {

@@ -51,6 +51,9 @@ export default function LearningScreen() {
 
     const initialLoadDone = useRef(false);
     const targetUnit = searchParams.get("unit");
+    // Governance launches the Runtime session before navigating here. Keep using
+    // that exact session for reads/writes; activity telemetry keeps its own ID.
+    const assignedRuntimeSessionID = searchParams.get("session_id");
 
     function applyResponse(data) {
         setScreen(data.screen ?? null);
@@ -141,12 +144,12 @@ export default function LearningScreen() {
         const promise = startActivitySession().then((activitySessionId) => targetUnit
             ? apiFetch(`/api/v1/learning/${encodeURIComponent(id)}`, {
                 method: "POST",
-                headers: { "X-Session-Id": activitySessionId },
+                headers: { "X-Session-Id": assignedRuntimeSessionID || activitySessionId },
                 json: { action: "jump", elementId: "", answer: targetUnit },
                 signal: controller.signal,
             })
             : apiFetch(`/api/v1/learning/${encodeURIComponent(id)}`, {
-                headers: { "X-Session-Id": activitySessionId },
+                headers: { "X-Session-Id": assignedRuntimeSessionID || activitySessionId },
                 signal: controller.signal,
             }));
 
@@ -170,7 +173,7 @@ export default function LearningScreen() {
             controller.abort();
         };
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [id, targetUnit]);
+    }, [id, targetUnit, assignedRuntimeSessionID]);
 
     // ─── 2. Header override ──────────────────────────────────
     useEffect(() => {
@@ -263,7 +266,7 @@ export default function LearningScreen() {
                 `/api/v1/learning-state/concepts/${encodeURIComponent(conceptID)}/next-task`,
                 {
                     method: "POST",
-                    headers: { "X-Session-Id": activitySessionId },
+                    headers: { "X-Session-Id": assignedRuntimeSessionID || activitySessionId },
                     json: requestPayload,
                 }
             );
@@ -349,7 +352,7 @@ export default function LearningScreen() {
                 `/api/v1/learning/${encodeURIComponent(id)}`,
                 {
                     method: "POST",
-                    headers: { "X-Session-Id": activitySessionId },
+                    headers: { "X-Session-Id": assignedRuntimeSessionID || activitySessionId },
                     json: {
                         action,
                         clientRequestId: input.clientRequestId || (globalThis.crypto?.randomUUID?.() ?? `req-${Date.now()}-${Math.random().toString(16).slice(2)}`),
@@ -456,14 +459,14 @@ export default function LearningScreen() {
                     <div className="learning-finished__mark">✓</div>
                     <h1>Курс завершён</h1>
                     <p>Ты прошёл все задания курса.</p>
-                    <LearningReportPanel courseId={id} />
-                    <button
+                    <LearningReportPanel courseId={id} sessionID={assignedRuntimeSessionID} />
+                    {!assignedRuntimeSessionID && <button
                         type="button"
                         className="learning-button learning-button--primary"
                         onClick={() => handleAction("reset")}
                     >
                         Пройти заново
-                    </button>
+                    </button>}
                 </div>
             </div>
         );
@@ -493,7 +496,7 @@ export default function LearningScreen() {
     return (
         <div className="learning-page">
             {unit && unit.total > 0 && <ProgressBar unit={unit} />}
-            <LearningReportPanel courseId={id} />
+            <LearningReportPanel courseId={id} sessionID={assignedRuntimeSessionID} />
             <ProgressPanel progress={progress} />
             <AssessmentPanel assessment={assessment} />
             {adaptiveLearningBinding?.concept_id && (
@@ -558,7 +561,7 @@ export default function LearningScreen() {
 }
 
 
-function LearningReportPanel({ courseId }) {
+function LearningReportPanel({ courseId, sessionID }) {
     const [report, setReport] = useState(null);
     const [loadingReport, setLoadingReport] = useState(false);
     const [reportError, setReportError] = useState(null);
@@ -571,7 +574,7 @@ function LearningReportPanel({ courseId }) {
             await flushActivityTelemetry();
             setReport(await apiFetch(
                 `/api/v1/learning/${encodeURIComponent(courseId)}/report`,
-                { headers: { "X-Session-Id": activitySessionId } }
+                { headers: { "X-Session-Id": sessionID || activitySessionId } }
             ));
         } catch (error) {
             setReportError(error.message || "Не удалось сформировать отчёт");

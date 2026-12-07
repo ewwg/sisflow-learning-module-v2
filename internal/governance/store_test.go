@@ -40,7 +40,7 @@ func TestGraphStorePublishIsTransactional(t *testing.T) {
 	}
 	defer db.Close()
 	graph := sampleWorkflow()
-	raw, err := json.Marshal(Document{ContractVersion: ContractVersion, GraphType: GraphWorkflow, ID: graph.ID, Version: graph.Version, Definition: mustJSON(t, graph)})
+	raw, err := json.Marshal(Document{ContractVersion: ContractVersion, GraphType: GraphWorkflow, ID: graph.ID, Version: graph.Version, Definition: mustJSONForTest(t, graph)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -57,7 +57,7 @@ func TestGraphStorePublishIsTransactional(t *testing.T) {
 	}
 }
 
-func mustJSON(t *testing.T, value any) json.RawMessage {
+func mustJSONForTest(t *testing.T, value any) json.RawMessage {
 	t.Helper()
 	b, err := json.Marshal(value)
 	if err != nil {

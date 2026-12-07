@@ -17,6 +17,9 @@ import ActivityHistoryScreen from "./history/ActivityHistoryScreen";
 import LearningListScreen from "./learning-list/LearningListScreen";
 import CourseTransitionGraph from "./course-graph/CourseTransitionGraph";
 import AIChatScreen from "./ai/AIChatScreen";
+import CourseAuthoringScreen from "./course-authoring/CourseAuthoringScreen";
+import AssignmentsScreen from "./assignments/AssignmentsScreen";
+import CalendarScreen from "./assignments/CalendarScreen";
 
 import LadyPhotoCoursePlayer from "./learning/LadyPhotoCoursePlayer";
 
@@ -51,8 +54,11 @@ function App() {
                         {/* <Route path="/" element={<CourseCatalog />} /> */}
                         <Route path="/learning/:id" element={<LearningScreen />} />
                         <Route path="/learning" element={<LearningListScreen />} />
+                        <Route path="/assignments" element={<AssignmentsScreen />} />
+                        <Route path="/calendar" element={<CalendarScreen />} />
                         <Route path="/ai" element={<AIChatScreen />} />
                         <Route path="/course-graph" element={<CourseTransitionGraph />} />
+                        <Route path="/course-authoring" element={<CourseAuthoringScreen />} />
                         <Route path="/lessons" element={<LessonsScreen />} />
                         <Route path="/progress" element={<ProgressScreen />} />
                         <Route path="/dashboards/skill-mastery" element={<SkillMasteryScreen />} />

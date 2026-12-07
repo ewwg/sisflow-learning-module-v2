@@ -25,6 +25,7 @@ import (
 	"github.com/sisflow/learning-module/internal/ai"
 	"github.com/sisflow/learning-module/internal/config"
 	learningcontent "github.com/sisflow/learning-module/internal/content"
+	"github.com/sisflow/learning-module/internal/courseauthoring"
 	"github.com/sisflow/learning-module/internal/governance"
 	"github.com/sisflow/learning-module/internal/httpapi"
 	"github.com/sisflow/learning-module/internal/learningprojection"
@@ -91,24 +92,58 @@ func (a *learningApp) handleAssignmentExecute(w http.ResponseWriter, r *http.Req
 		}
 	}
 	_, err := a.db.Exec(`
-		INSERT INTO public.sessions (id, session_type, user_id, status, metadata)
-		VALUES ($1, 'activity', $2, 'in_progress', jsonb_build_object(
-			'core_assignment_id', $3, 'core_assignment_item_id', $4, 'governance_assignment_id', $3
+		INSERT INTO public.sessions (id, session_type, user_id, status, course_id, metadata)
+		VALUES ($1, 'activity', $2, 'in_progress', $5, jsonb_build_object(
+			'core_assignment_id', $3::text,
+			'core_assignment_item_id', $4::text,
+			'governance_assignment_id', $3::text,
+			'governance_assignment_item_id', $4::text,
+			'governance_course_id', $5::text,
+			'governance_course_version', $6::text
 		))
 		ON CONFLICT (id) DO NOTHING
-	`, req.SessionID, req.UserID, req.AssignmentID, req.AssignmentItemID)
+	`, req.SessionID, req.UserID, req.AssignmentID, req.AssignmentItemID, req.CourseID, req.CourseVersion)
 	if err != nil {
 		http.Error(w, "create assignment activity session: "+err.Error(), http.StatusInternalServerError)
 		return
 	}
-	// Delegate to the existing GET path so the same LearningRuntime, session
-	// restoration, journal and evidence synchronization code is used.
-	inner := httptest.NewRecorder()
-	innerReq := httptest.NewRequest(http.MethodGet, "/api/v1/learning/"+req.CourseID, nil)
-	innerReq.Header.Set("X-Session-Id", req.SessionID)
-	a.handleLearning(inner, innerReq)
-	if inner.Code < 200 || inner.Code >= 300 {
-		http.Error(w, "start SisFlow LearningRuntime: "+strings.TrimSpace(inner.Body.String()), inner.Code)
+	// The dispatch execution ID is also the Runtime session ID. Refuse to reuse
+	// it for a different assignment/item/course: this is the durable idempotency
+	// boundary for retries of one execution cycle.
+	var existingUser, existingAssignment, existingItem, existingCourse, existingVersion string
+	err = a.db.QueryRow(`
+		SELECT user_id,
+		       COALESCE(metadata->>'governance_assignment_id',''),
+		       COALESCE(NULLIF(metadata->>'governance_assignment_item_id',''), NULLIF(metadata->>'core_assignment_item_id',''), ''),
+		       COALESCE(metadata->>'governance_course_id',''),
+		       COALESCE(metadata->>'governance_course_version','')
+		FROM public.sessions WHERE id=$1
+	`, req.SessionID).Scan(&existingUser, &existingAssignment, &existingItem, &existingCourse, &existingVersion)
+	if err != nil {
+		http.Error(w, "verify assignment activity session: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if existingUser != req.UserID || existingAssignment != req.AssignmentID || existingItem != req.AssignmentItemID ||
+		(existingCourse != "" && existingCourse != req.CourseID) ||
+		(existingVersion != "" && existingVersion != req.CourseVersion) {
+		http.Error(w, "execution_id is already bound to a different assignment payload", http.StatusConflict)
+		return
+	}
+	// Upgrade metadata on a legacy session created before the explicit item
+	// hand-off fields were added. The immutable dispatch spec remains source of truth.
+	if _, err := a.db.Exec(`UPDATE public.sessions SET course_id=COALESCE(NULLIF(course_id,''),$3), metadata=COALESCE(metadata,'{}'::jsonb) || jsonb_build_object(
+		'governance_assignment_item_id',$2::text,
+		'governance_course_id',$3::text,
+		'governance_course_version',$4::text
+	) WHERE id=$1`, req.SessionID, req.AssignmentItemID, req.CourseID, req.CourseVersion); err != nil {
+		http.Error(w, "update assignment activity metadata: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+	// assignment_item_id is the published course's exercise ID. LaunchTask
+	// resolves it to exactly one course unit and journals the jump idempotently.
+	openedRaw, err := a.LaunchTask(r.Context(), req.SessionID, req.CourseID, req.AssignmentItemID, req.SessionID)
+	if err != nil {
+		http.Error(w, "start assigned LearningRuntime exercise: "+err.Error(), http.StatusConflict)
 		return
 	}
 	var opened struct {
@@ -116,13 +151,21 @@ func (a *learningApp) handleAssignmentExecute(w http.ResponseWriter, r *http.Req
 			ID      string `json:"id"`
 			Version string `json:"version"`
 		} `json:"course"`
+		TaskExerciseID string `json:"task_exercise_id"`
+		TaskUnitID     string `json:"task_unit_id"`
 	}
-	if err := json.Unmarshal(inner.Body.Bytes(), &opened); err != nil {
-		http.Error(w, "decode opened course: "+err.Error(), http.StatusBadGateway)
+	if err := json.Unmarshal(openedRaw, &opened); err != nil {
+		http.Error(w, "decode opened exercise: "+err.Error(), http.StatusBadGateway)
 		return
 	}
-	if opened.Course.ID != req.CourseID || opened.Course.Version != req.CourseVersion {
-		http.Error(w, fmt.Sprintf("published course release mismatch: requested %s@%s, opened %s@%s", req.CourseID, req.CourseVersion, opened.Course.ID, opened.Course.Version), http.StatusConflict)
+	if opened.Course.ID != req.CourseID || opened.Course.Version != req.CourseVersion || opened.TaskExerciseID != req.AssignmentItemID || strings.TrimSpace(opened.TaskUnitID) == "" {
+		http.Error(w, fmt.Sprintf("published assignment target mismatch: requested %s@%s exercise=%s, opened %s@%s exercise=%s", req.CourseID, req.CourseVersion, req.AssignmentItemID, opened.Course.ID, opened.Course.Version, opened.TaskExerciseID), http.StatusConflict)
+		return
+	}
+	// Pin the resolved course Unit as the completion target. The assignment
+	// references an exercise ID; Runtime completion events are keyed by UnitID.
+	if _, err := a.db.Exec(`UPDATE public.sessions SET metadata=COALESCE(metadata,'{}'::jsonb) || jsonb_build_object('governance_assignment_unit_id',$2::text) WHERE id=$1`, req.SessionID, opened.TaskUnitID); err != nil {
+		http.Error(w, "store Governance assignment target unit: "+err.Error(), http.StatusInternalServerError)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
@@ -133,6 +176,7 @@ func (a *learningApp) handleAssignmentExecute(w http.ResponseWriter, r *http.Req
 		"execution": map[string]string{
 			"provider": "sisflow", "session_id": req.SessionID,
 			"course_id": opened.Course.ID, "course_version": opened.Course.Version,
+			"exercise_id": opened.TaskExerciseID, "unit_id": opened.TaskUnitID,
 			"status": "started",
 		},
 	})
@@ -162,17 +206,34 @@ func (e learningRuntimeGovernanceExecutor) Execute(ctx context.Context, request 
 	return governance.ExecutionOutcome{Started: json.RawMessage(recorder.Body.Bytes())}, nil
 }
 
-// completeGovernanceAssignmentFromRuntime closes the execution hand-off only
-// after the Learning Runtime emits course_completed for the linked session.
-func (a *learningApp) completeGovernanceAssignmentFromRuntime(sessionID, courseID string, eventPayload map[string]any) error {
+// completeGovernanceAssignmentFromRuntime closes an item-scoped assignment when
+// its pinned exercise Unit is successfully completed. Course-wide assignments
+// retain the course_completed fallback.
+func (a *learningApp) completeGovernanceAssignmentFromRuntime(sessionID, courseID, eventType, eventUnitID string, eventPayload map[string]any) error {
 	if a == nil || a.db == nil {
 		return nil
 	}
-	var assignmentID sql.NullString
-	if err := a.db.QueryRow(`SELECT NULLIF(metadata->>'governance_assignment_id','') FROM public.sessions WHERE id=$1`, sessionID).Scan(&assignmentID); err != nil {
+	var assignmentID, assignmentItemID, assignmentUnitID, sessionCourseID, sessionCourseVersion, activeExecutionID sql.NullString
+	if err := a.db.QueryRow(`
+		SELECT NULLIF(s.metadata->>'governance_assignment_id',''),
+		       COALESCE(NULLIF(s.metadata->>'governance_assignment_item_id',''), NULLIF(s.metadata->>'core_assignment_item_id','')),
+		       NULLIF(s.metadata->>'governance_assignment_unit_id',''),
+		       NULLIF(s.metadata->>'governance_course_id',''),
+		       NULLIF(s.metadata->>'governance_course_version',''),
+		       d.execution_id::text
+		FROM public.sessions s
+		LEFT JOIN public.governance_assignment_dispatch d
+		  ON d.assignment_id = NULLIF(s.metadata->>'governance_assignment_id','')::uuid
+		WHERE s.id=$1
+	`, sessionID).Scan(&assignmentID, &assignmentItemID, &assignmentUnitID, &sessionCourseID, &sessionCourseVersion, &activeExecutionID); err != nil {
 		return err
 	}
 	if !assignmentID.Valid {
+		return nil
+	}
+	// A return/unblock starts a new execution cycle with a new dispatch ID.
+	// Late Runtime events from an older session are ignored.
+	if !activeExecutionID.Valid || activeExecutionID.String != sessionID {
 		return nil
 	}
 	store := governance.NewGraphStore(a.db)
@@ -180,14 +241,65 @@ func (a *learningApp) completeGovernanceAssignmentFromRuntime(sessionID, courseI
 	if err != nil {
 		return err
 	}
-	if assignment.Execution == nil || assignment.Execution.CourseID != courseID {
-		return fmt.Errorf("course completion does not match assignment execution specification")
+	if assignment.Execution == nil || assignment.Execution.CourseID != courseID ||
+		(assignmentItemID.Valid && assignment.Execution.AssignmentItemID != assignmentItemID.String) ||
+		(sessionCourseID.Valid && assignment.Execution.CourseID != sessionCourseID.String) ||
+		(sessionCourseVersion.Valid && assignment.Execution.CourseVersion != sessionCourseVersion.String) {
+		return fmt.Errorf("Runtime completion does not match the active assignment execution specification")
 	}
+
+	outcome := "course_completed"
+	if assignment.Execution.AssignmentItemID != "" {
+		// New sessions pin the Unit when the dispatch launches. For sessions
+		// created before that metadata was introduced, recover the target from
+		// the immutable exercise ID plus the Runtime completion event. The event
+		// must identify the same exercise, a concrete Unit, a correct answer,
+		// and a non-skipped completion.
+		if !matchesAssignedExerciseCompletion(
+			assignment.Execution.AssignmentItemID,
+			assignmentUnitID.String,
+			eventType,
+			eventUnitID,
+			eventPayload,
+		) {
+			return nil
+		}
+		if !assignmentUnitID.Valid {
+			// Backfill the Unit only for this exact active session and immutable
+			// assignment item. This makes later replay checks deterministic.
+			if _, err := a.db.Exec(`UPDATE public.sessions
+				SET metadata=COALESCE(metadata,'{}'::jsonb) || jsonb_build_object('governance_assignment_unit_id',$4::text)
+				WHERE id=$1
+				  AND metadata->>'governance_assignment_id'=$2
+				  AND COALESCE(NULLIF(metadata->>'governance_assignment_item_id',''), NULLIF(metadata->>'core_assignment_item_id',''))=$3
+				  AND NULLIF(metadata->>'governance_assignment_unit_id','') IS NULL`,
+				sessionID, assignment.ID, assignment.Execution.AssignmentItemID, eventUnitID); err != nil {
+				return fmt.Errorf("backfill Governance assignment target Unit: %w", err)
+			}
+			var pinnedUnitID sql.NullString
+			if err := a.db.QueryRow(`SELECT NULLIF(metadata->>'governance_assignment_unit_id','') FROM public.sessions WHERE id=$1`, sessionID).Scan(&pinnedUnitID); err != nil {
+				return fmt.Errorf("verify Governance assignment target Unit: %w", err)
+			}
+			if !pinnedUnitID.Valid || pinnedUnitID.String != eventUnitID {
+				return nil
+			}
+		}
+		outcome = "exercise_completed"
+	} else if eventType != "course_completed" {
+		return nil
+	}
+
 	if assignment.Status != "result_submitted" && assignment.Status != "completed" {
 		if assignment.Status != "assigned" && assignment.Status != "accepted" {
-			return fmt.Errorf("governance assignment %s is %s; cannot record course completion", assignment.ID, assignment.Status)
+			return fmt.Errorf("governance assignment %s is %s; cannot record Runtime completion", assignment.ID, assignment.Status)
 		}
-		result := map[string]any{"outcome": "course_completed", "course_id": courseID, "course_version": assignment.Execution.CourseVersion, "session_id": sessionID, "event": eventPayload}
+		result := map[string]any{
+			"outcome": outcome, "course_id": courseID,
+			"course_version": assignment.Execution.CourseVersion,
+			"session_id":     sessionID, "event_type": eventType,
+			"unit_id": eventUnitID, "assignment_item_id": assignment.Execution.AssignmentItemID,
+			"event": eventPayload,
+		}
 		if _, err = store.AssignmentAction(context.Background(), assignment.ID, "sissy", "submit", map[string]any{"result": result, "source": "learning_runtime", "execution_id": sessionID}); err != nil {
 			latest, readErr := store.GetAssignment(context.Background(), assignment.ID)
 			if readErr != nil || (latest.Status != "result_submitted" && latest.Status != "completed") {
@@ -195,19 +307,24 @@ func (a *learningApp) completeGovernanceAssignmentFromRuntime(sessionID, courseI
 			}
 		}
 	}
-	dispatchStatus := "awaiting_review"
-	if assignment.Status == "completed" {
-		dispatchStatus = "completed"
-	}
-	_, err = a.db.Exec(`UPDATE public.governance_assignment_dispatch SET status=$2,locked_until=NULL,last_error=NULL,updated_at=now() WHERE assignment_id=$1::uuid`, assignment.ID, dispatchStatus)
+	latest, err := store.GetAssignment(context.Background(), assignment.ID)
 	if err != nil {
 		return err
 	}
-	if dispatchStatus == "completed" {
+	if latest.Status != "result_submitted" {
 		return nil
 	}
-	completionPayload, _ := json.Marshal(map[string]any{"source": "learning_runtime", "course_id": courseID, "session_id": sessionID})
-	_, err = a.db.Exec(`INSERT INTO public.governance_assignment_dispatch_events(assignment_id,execution_id,event_type,payload) SELECT $1::uuid,$2::uuid,'dispatch_awaiting_review',$3::jsonb WHERE NOT EXISTS (SELECT 1 FROM public.governance_assignment_dispatch_events WHERE assignment_id=$1::uuid AND execution_id=$2::uuid AND event_type='dispatch_awaiting_review')`, assignment.ID, sessionID, string(completionPayload))
+	completionPayload, _ := json.Marshal(map[string]any{"source": "learning_runtime", "outcome": outcome, "course_id": courseID, "unit_id": eventUnitID, "session_id": sessionID})
+	_, err = a.db.Exec(`INSERT INTO public.governance_assignment_dispatch_events(assignment_id,execution_id,event_type,payload)
+		SELECT $1::uuid,$2::uuid,'dispatch_awaiting_review',$3::jsonb
+		WHERE EXISTS (
+			SELECT 1 FROM public.governance_assignment_dispatch
+			WHERE assignment_id=$1::uuid AND execution_id=$2::uuid AND status='awaiting_review'
+		)
+		AND NOT EXISTS (
+			SELECT 1 FROM public.governance_assignment_dispatch_events
+			WHERE assignment_id=$1::uuid AND execution_id=$2::uuid AND event_type='dispatch_awaiting_review'
+		)`, assignment.ID, sessionID, string(completionPayload))
 	return err
 }
 
@@ -336,6 +453,7 @@ func main() {
 	}
 
 	mux := http.NewServeMux()
+	mux.Handle("/api/v1/course-authoring/", &courseauthoring.Handler{Dir: filepath.Join("data", "course-authoring"), Token: os.Getenv("SISFLOW_COURSE_AUTHORING_TOKEN"), IndexPath: cfg.CoursesIndex, ContentDir: cfg.ContentDir})
 	governanceExecutors := governance.NewExecutorRegistry()
 	if err := governanceExecutors.Register("sissy", learningRuntimeGovernanceExecutor{app: app}); err != nil {
 		log.Fatalf("register Learning Runtime governance executor: %v", err)
@@ -348,7 +466,7 @@ func main() {
 			}
 		}()
 	}
-	mux.Handle("/api/v1/governance/", &httpapi.GovernanceHandler{DB: db, ParticipantID: "local-user", Dispatch: governanceDispatch})
+	mux.Handle("/api/v1/governance/", &httpapi.GovernanceHandler{DB: db, ParticipantID: "local-user", AssigneeID: "sissy", Dispatch: governanceDispatch})
 	aiService := ai.NewService(cfg.LLM, nil)
 	aiHandler := &httpapi.AIChatHandler{Service: aiService, ContextBuilder: &ai.ContextBuilder{DB: db}, DataAccess: &ai.DataAccess{DB: db}}
 	if db != nil {
@@ -581,6 +699,16 @@ func (a *learningApp) syncLearningRuntimeEvents(sessionID, courseID string, acti
 		return fmt.Errorf("begin runtime telemetry transaction: %w", err)
 	}
 	defer tx.Rollback()
+	var syncedCount int
+	err = tx.QueryRow(`SELECT event_count FROM public.learning_runtime_sync_state WHERE session_id=$1 FOR UPDATE`, sessionID).Scan(&syncedCount)
+	if err == sql.ErrNoRows {
+		syncedCount = 0
+	} else if err != nil {
+		return fmt.Errorf("read runtime sync cursor: %w", err)
+	}
+	if syncedCount > len(events) {
+		return fmt.Errorf("runtime sync cursor %d exceeds journal event count %d for session %s", syncedCount, len(events), sessionID)
+	}
 	stmt, err := tx.Prepare(`
 		INSERT INTO public.telemetry_events (session_id, task_id, event_type, payload)
 		VALUES ($1, NULL, $2, $3::jsonb)
@@ -590,7 +718,10 @@ func (a *learningApp) syncLearningRuntimeEvents(sessionID, courseID string, acti
 		return fmt.Errorf("prepare runtime telemetry insert: %w", err)
 	}
 	defer stmt.Close()
-	for index, event := range events {
+	insertedAny := false
+	courseCompleted := false
+	for index := syncedCount; index < len(events); index++ {
+		event := events[index]
 		kind := runtimeEventType(event.Type)
 		identity := fmt.Sprintf("%s|%s|%d|%d|%s|%s", sessionID, courseID, resetEpoch, index, event.Type, event.UnitID)
 		if eventJSON, marshalErr := json.Marshal(event.Payload); marshalErr == nil {
@@ -612,35 +743,51 @@ func (a *learningApp) syncLearningRuntimeEvents(sessionID, courseID string, acti
 		if marshalErr != nil {
 			return fmt.Errorf("encode runtime event %d: %w", index, marshalErr)
 		}
-		insertResult, err := stmt.Exec(sessionID, kind, string(encoded))
-		if err != nil {
-			return fmt.Errorf("insert runtime event %d (%s): %w", index, kind, err)
+		insertResult, execErr := stmt.Exec(sessionID, kind, string(encoded))
+		if execErr != nil {
+			return fmt.Errorf("insert runtime event %d (%s): %w", index, kind, execErr)
 		}
-		inserted, err := insertResult.RowsAffected()
-		if err != nil {
-			return fmt.Errorf("check runtime event %d insertion: %w", index, err)
+		inserted, rowsErr := insertResult.RowsAffected()
+		if rowsErr != nil {
+			return fmt.Errorf("check runtime event %d insertion: %w", index, rowsErr)
 		}
-		// Only newly persisted runtime events enter the policy outbox. The
-		// source journal is replayed on every request, so enqueueing all rows
-		// here would generate a historical notification backlog after deploy.
-		if inserted > 0 && a.policyOutbox != nil {
-			if err := a.policyOutbox.EnqueueTx(context.Background(), tx, notifications.PolicyEvent{
-				ID: eventID, Type: event.Type, UserKey: "local-user", Payload: payload,
-			}); err != nil {
-				return fmt.Errorf("enqueue notification policy event %d (%s): %w", index, event.Type, err)
+		if inserted > 0 {
+			insertedAny = true
+			if a.policyOutbox != nil {
+				if err := a.policyOutbox.EnqueueTx(context.Background(), tx, notifications.PolicyEvent{ID: eventID, Type: event.Type, UserKey: "local-user", Payload: payload}); err != nil {
+					return fmt.Errorf("enqueue notification policy event %d (%s): %w", index, event.Type, err)
+				}
 			}
 		}
+		if event.Type == "course_completed" {
+			courseCompleted = true
+		}
 	}
-	if err := rebuildSessionSkillResultsTx(tx, sessionID); err != nil {
-		return fmt.Errorf("rebuild session skill results: %w", err)
+	if courseCompleted {
+		if _, err := tx.Exec(`UPDATE public.sessions SET status='completed', completed_at=COALESCE(completed_at, now()), course_id=COALESCE(NULLIF(course_id,''),$2) WHERE id=$1`, sessionID, courseID); err != nil {
+			return fmt.Errorf("close completed Runtime session: %w", err)
+		}
+	} else {
+		if _, err := tx.Exec(`UPDATE public.sessions SET course_id=COALESCE(NULLIF(course_id,''),$2) WHERE id=$1`, sessionID, courseID); err != nil {
+			return fmt.Errorf("set Runtime session course: %w", err)
+		}
+	}
+	if insertedAny {
+		if err := rebuildSessionSkillResultsTx(tx, sessionID); err != nil {
+			return fmt.Errorf("rebuild session skill results: %w", err)
+		}
+	}
+	if _, err := tx.Exec(`INSERT INTO public.learning_runtime_sync_state(session_id,event_count,reset_epoch,updated_at)
+		VALUES($1,$2,$3,now()) ON CONFLICT(session_id) DO UPDATE SET event_count=EXCLUDED.event_count, reset_epoch=EXCLUDED.reset_epoch, updated_at=now()`, sessionID, len(events), resetEpoch); err != nil {
+		return fmt.Errorf("advance runtime sync cursor: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit runtime telemetry: %w", err)
 	}
-	for _, event := range events {
-		if event.Type == "course_completed" {
-			if err := a.completeGovernanceAssignmentFromRuntime(sessionID, courseID, event.Payload); err != nil {
-				log.Printf("complete Governance assignment from Learning Runtime session=%q course=%q: %v", sessionID, courseID, err)
+	for _, event := range events[syncedCount:] {
+		if event.Type == "course_completed" || event.Type == "screen_completed" {
+			if err := a.completeGovernanceAssignmentFromRuntime(sessionID, courseID, event.Type, event.UnitID, event.Payload); err != nil {
+				log.Printf("complete Governance assignment from Learning Runtime session=%q course=%q event=%q unit=%q: %v", sessionID, courseID, event.Type, event.UnitID, err)
 			}
 		}
 	}
@@ -862,16 +1009,8 @@ func (a *learningApp) handleLearning(w http.ResponseWriter, r *http.Request) {
 		a.sessions[key] = session
 	}
 	session.LastSeen = time.Now()
-	if err := a.syncLearningRuntimeEvents(sessionID, courseID, a.journals[key], session.Runtime); err != nil {
-		// Learning state is journaled independently. A telemetry failure must
-		// not discard a valid learning action; the next request retries the sync.
-		log.Printf("sync learning runtime telemetry session=%q course=%q: %v", sessionID, courseID, err)
-	}
-	// The action journal is authoritative. Re-project all candidates on each
-	// request so a transient History write failure is retried after restart too.
-	if err := a.syncLearningEvidenceObservations(r.Context(), sessionID, session.Runtime); err != nil {
-		log.Printf("sync learning EvidenceObservations session=%q course=%q: %v", sessionID, courseID, err)
-	}
+	// Reconciliation is performed after a durable action, not before it.
+	// This keeps historical telemetry/projection work off the learner response path.
 
 	if reportRequest {
 		w.Header().Set("X-PhotoChoice-Analyzer-Version", "psc-telemetry-v5")
@@ -1117,8 +1256,25 @@ func (a *learningApp) handleLearning(w http.ResponseWriter, r *http.Request) {
 		if err := a.syncLearningRuntimeEvents(sessionID, courseID, a.journals[key], session.Runtime); err != nil {
 			log.Printf("sync learning runtime telemetry session=%q course=%q: %v", sessionID, courseID, err)
 		}
-		if err := a.syncLearningEvidenceObservations(r.Context(), sessionID, session.Runtime); err != nil {
-			log.Printf("persist learning EvidenceObservations session=%q course=%q: %v", sessionID, courseID, err)
+		// Evidence projections only change when Runtime emits a new authoritative
+		// candidate. Navigation and ordinary UI actions must not rebuild every
+		// ConceptState/EvidenceReviewState in the catalogue.
+		needsEvidenceProjection := false
+		if session.Runtime.Metrics != nil {
+			newEvents := session.Runtime.Metrics.Events()
+			if eventStart < len(newEvents) {
+				for _, event := range newEvents[eventStart:] {
+					if event.Type == "evidence_observation_candidate" {
+						needsEvidenceProjection = true
+						break
+					}
+				}
+			}
+		}
+		if needsEvidenceProjection {
+			if err := a.syncLearningEvidenceObservations(r.Context(), sessionID, session.Runtime); err != nil {
+				log.Printf("persist learning EvidenceObservations session=%q course=%q: %v", sessionID, courseID, err)
+			}
 		}
 	} else if r.Method == http.MethodPost && recorder.Code >= 400 && session.Runtime.Metrics != nil {
 		// Some rejected operations (notably max-attempt enforcement) are

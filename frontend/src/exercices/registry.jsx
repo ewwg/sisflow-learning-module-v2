@@ -51,17 +51,11 @@ import CoachChannel from "./flow/CoachChannel";
 import HypnosisPlayer from "./flow/HypnosisPlayer";
 import RegressionDetector from "./flow/RegressionDetector";
 import VoiceLibrary from "./flow/VoiceLibrary";
+import { buildExerciseCategories, withFormatCapabilities } from "./formatCatalog";
 
 
 
-export const CATEGORIES = [
-  { id: "all", label: "Все", count: 36 },
-  { id: "photo", label: "По фото", count: 17 },
-  { id: "text", label: "Текстовые", count: 7 },
-  { id: "flow", label: "SisFlow", count: 15 },
-];
-
-export const EXERCISES = [
+export const EXERCISES = withFormatCapabilities([
   // ── photo ─────────────────────────────────────
   {
     slug: "visual-flash",
@@ -832,4 +826,6 @@ export const EXERCISES = [
       instruction: "Анализирует твои локальные данные и подсвечивает паттерны регрессии."
     }
   }
-];
+]);
+
+export const CATEGORIES = buildExerciseCategories(EXERCISES);
