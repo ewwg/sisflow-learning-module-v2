@@ -76,50 +76,98 @@ func (s *MemoryStore) Search(ctx context.Context, userID, query string, embeddin
 	if limit < 1 || limit > 20 {
 		limit = 8
 	}
-	var rows *sql.Rows
-	var err error
-	mode := "full_text_russian_or"
-	if len(embedding) == 1536 {
-		rows, err = s.DB.QueryContext(ctx, `SELECT m.id::text,m.memory_type,m.content,m.importance,m.confidence,m.created_at::text FROM public.ai_memories m JOIN public.ai_memory_embeddings e ON e.memory_id=m.id
- WHERE m.user_id=$1 AND m.status='active' AND (m.expires_at IS NULL OR m.expires_at>now()) ORDER BY e.embedding <=> $2::vector LIMIT $3`, userID, vectorLiteral(embedding), limit)
-		mode = "pgvector"
-	}
-	if len(embedding) != 1536 || err != nil {
-		rows, err = searchMemoriesFullText(ctx, s.DB, userID, query, limit, "russian")
-		mode = "full_text_russian_or"
-	}
-	if err != nil {
-		return nil, mode, fmt.Errorf("retrieve AI memories: %w", err)
-	}
-	out := []Memory{}
-	readRows := func(rs *sql.Rows) ([]Memory, error) {
-		defer rs.Close()
-		values := []Memory{}
-		for rs.Next() {
-			var m Memory
-			if err := rs.Scan(&m.ID, &m.Type, &m.Content, &m.Importance, &m.Confidence, &m.CreatedAt); err != nil {
+
+	readRows := func(rows *sql.Rows) ([]Memory, error) {
+		defer rows.Close()
+		values := make([]Memory, 0)
+		for rows.Next() {
+			var memory Memory
+			if err := rows.Scan(&memory.ID, &memory.Type, &memory.Content, &memory.Importance, &memory.Confidence, &memory.CreatedAt); err != nil {
 				return nil, err
 			}
-			values = append(values, m)
+			values = append(values, memory)
 		}
-		return values, rs.Err()
+		return values, rows.Err()
 	}
-	out, err = readRows(rows)
-	if err != nil {
-		return nil, mode, err
-	}
-	if len(out) == 0 && mode == "pgvector" {
-		rows, err = searchMemoriesFullText(ctx, s.DB, userID, query, limit, "russian")
+
+	var vectorResults []Memory
+	var vectorErr error
+	if len(embedding) == 1536 {
+		rows, err := s.DB.QueryContext(ctx, `
+SELECT m.id::text,m.memory_type,m.content,m.importance,m.confidence,m.created_at::text
+FROM public.ai_memories m
+JOIN public.ai_memory_embeddings e ON e.memory_id=m.id
+WHERE m.user_id=$1 AND m.status='active' AND (m.expires_at IS NULL OR m.expires_at>now())
+ORDER BY e.embedding <=> $2::vector
+LIMIT $3`, userID, vectorLiteral(embedding), limit)
 		if err != nil {
-			return nil, "full_text_russian_or", fmt.Errorf("retrieve AI memories by Russian full text: %w", err)
-		}
-		out, err = readRows(rows)
-		mode = "hybrid_fallback_russian_or"
-		if err != nil {
-			return nil, mode, err
+			vectorErr = err
+		} else {
+			vectorResults, vectorErr = readRows(rows)
 		}
 	}
-	return out, mode, nil
+
+	// Always supplement vector search with Russian lexical retrieval. Learning
+	// memories may be newly written, have no embedding yet, or be an exact
+	// topic/skill match that is more useful than a merely semantic neighbour.
+	ftsRows, ftsErr := searchMemoriesFullText(ctx, s.DB, userID, query, limit, "russian")
+	var ftsResults []Memory
+	if ftsErr == nil {
+		ftsResults, ftsErr = readRows(ftsRows)
+	}
+
+	if vectorErr != nil && ftsErr != nil {
+		return nil, "", fmt.Errorf("retrieve AI memories: vector search failed: %v; Russian full-text search failed: %w", vectorErr, ftsErr)
+	}
+	if ftsErr != nil {
+		if len(vectorResults) > 0 {
+			return vectorResults, "pgvector", nil
+		}
+		return nil, "full_text_russian_or", fmt.Errorf("retrieve AI memories by Russian full text: %w", ftsErr)
+	}
+
+	merged := mergeMemoryResults(ftsResults, vectorResults, limit)
+	switch {
+	case len(ftsResults) > 0 && len(vectorResults) > 0:
+		return merged, "hybrid_russian_fts_pgvector", nil
+	case len(vectorResults) > 0:
+		return merged, "pgvector", nil
+	case len(ftsResults) > 0 && len(embedding) == 1536:
+		return merged, "hybrid_fallback_russian_or", nil
+	default:
+		return merged, "full_text_russian_or", nil
+	}
+}
+
+// mergeMemoryResults prioritizes exact Russian lexical matches, then fills the
+// remaining slots with semantic neighbours while preserving stable uniqueness.
+func mergeMemoryResults(preferred, fallback []Memory, limit int) []Memory {
+	if limit < 1 {
+		return []Memory{}
+	}
+	out := make([]Memory, 0, limit)
+	seen := make(map[string]struct{}, len(preferred)+len(fallback))
+	appendUnique := func(items []Memory) {
+		for _, item := range items {
+			if item.ID != "" {
+				if _, ok := seen[item.ID]; ok {
+					continue
+				}
+				seen[item.ID] = struct{}{}
+			}
+			if len(out) < limit {
+				out = append(out, item)
+			}
+			if len(out) >= limit {
+				return
+			}
+		}
+	}
+	appendUnique(preferred)
+	if len(out) < limit {
+		appendUnique(fallback)
+	}
+	return out
 }
 
 // searchMemoriesFullText uses OR semantics over normalized lexemes. A natural-language

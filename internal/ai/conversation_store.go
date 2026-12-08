@@ -114,7 +114,7 @@ func (s *ConversationStore) Append(ctx context.Context, conversationID, role, co
 		return m, fmt.Errorf("append AI message: %w", err)
 	}
 	_, err = tx.ExecContext(ctx, `UPDATE public.ai_conversations SET updated_at=now(),last_message_at=now(),
-        title=CASE WHEN title='Новый диалог' AND $2='user' THEN LEFT($3,72) ELSE title END WHERE id=$1::uuid`, conversationID, role, content)
+        title=CASE WHEN title='Новый диалог' AND $2 IN ('user','assistant') THEN LEFT($3,72) ELSE title END WHERE id=$1::uuid`, conversationID, role, content)
 	if err != nil {
 		return m, err
 	}
@@ -168,4 +168,76 @@ func (s *ConversationStore) SetRole(ctx context.Context, userID, conversationID,
 		return "", fmt.Errorf("update AI conversation role: %w", err)
 	}
 	return active, nil
+}
+
+// ConversationMessageMatch is a semantically relevant message from this user's
+// previous conversation history.
+type ConversationMessageMatch struct {
+	ConversationID string    `json:"conversation_id"`
+	Role           string    `json:"role"`
+	Content        string    `json:"content"`
+	CreatedAt      time.Time `json:"created_at"`
+	Similarity     float64   `json:"similarity"`
+}
+
+// IndexEmbedding stores the vector representation of a persisted conversation
+// message. Raw message content remains in ai_conversation_messages.
+func (s *ConversationStore) IndexEmbedding(ctx context.Context, messageID int64, embedding []float64, model string) error {
+	if s == nil || s.DB == nil {
+		return errors.New("conversation store database is unavailable")
+	}
+	if messageID <= 0 || len(embedding) != 1536 || strings.TrimSpace(model) == "" {
+		return errors.New("valid message id, 1536-dimensional embedding and model are required")
+	}
+	_, err := s.DB.ExecContext(ctx, `
+		INSERT INTO public.ai_conversation_message_embeddings(message_id,embedding,embedding_model)
+		VALUES($1,$2::vector,$3)
+		ON CONFLICT(message_id) DO UPDATE
+		SET embedding=EXCLUDED.embedding,embedding_model=EXCLUDED.embedding_model,created_at=now()`,
+		messageID, vectorLiteral(embedding), model)
+	if err != nil {
+		return fmt.Errorf("index AI conversation message: %w", err)
+	}
+	return nil
+}
+
+// SearchSimilarMessages retrieves semantically related messages across this
+// user's conversations, excluding the message currently being indexed.
+func (s *ConversationStore) SearchSimilarMessages(ctx context.Context, userID string, embedding []float64, excludeMessageID int64, limit int) ([]ConversationMessageMatch, error) {
+	if s == nil || s.DB == nil {
+		return nil, errors.New("conversation store database is unavailable")
+	}
+	if len(embedding) != 1536 {
+		return nil, errors.New("conversation search requires a 1536-dimensional embedding")
+	}
+	if limit < 1 || limit > 20 {
+		limit = 5
+	}
+	rows, err := s.DB.QueryContext(ctx, `
+		SELECT c.id::text,m.role,m.content,m.created_at,
+		       (1-(e.embedding <=> $2::vector))::double precision AS similarity
+		FROM public.ai_conversation_message_embeddings e
+		JOIN public.ai_conversation_messages m ON m.id=e.message_id
+		JOIN public.ai_conversations c ON c.id=m.conversation_id
+		WHERE c.user_id=$1
+		  AND c.status='active'
+		  AND m.role IN ('user','assistant')
+		  AND m.id<>$3
+		  AND (1-(e.embedding <=> $2::vector)) >= 0.65
+		ORDER BY e.embedding <=> $2::vector
+		LIMIT $4`,
+		userID, vectorLiteral(embedding), excludeMessageID, limit)
+	if err != nil {
+		return nil, fmt.Errorf("search semantic AI conversation history: %w", err)
+	}
+	defer rows.Close()
+	out := make([]ConversationMessageMatch, 0, limit)
+	for rows.Next() {
+		var item ConversationMessageMatch
+		if err := rows.Scan(&item.ConversationID, &item.Role, &item.Content, &item.CreatedAt, &item.Similarity); err != nil {
+			return nil, err
+		}
+		out = append(out, item)
+	}
+	return out, rows.Err()
 }

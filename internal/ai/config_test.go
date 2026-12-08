@@ -28,3 +28,26 @@ func TestDefaultConfigHasExplicitRequestTimeout(t *testing.T) {
 		t.Fatalf("DefaultConfig timeout = %s, want 3m", got)
 	}
 }
+
+func TestConfigReadinessDistinguishesDisabledAndMisconfigured(t *testing.T) {
+	tests := []struct {
+		name   string
+		cfg    Config
+		status string
+		reason string
+	}{
+		{name: "intentionally disabled", cfg: Config{}, status: "disabled", reason: "disabled_by_config"},
+		{name: "missing key", cfg: Config{Enabled: true, Provider: "openrouter", Models: []string{"model"}}, status: "misconfigured", reason: "missing_api_key"},
+		{name: "missing model", cfg: Config{Enabled: true, Provider: "openrouter", APIKey: "secret"}, status: "misconfigured", reason: "missing_model"},
+		{name: "unsupported provider", cfg: Config{Enabled: true, Provider: "other", APIKey: "secret", Models: []string{"model"}}, status: "misconfigured", reason: "unsupported_provider"},
+		{name: "ready", cfg: Config{Enabled: true, Provider: "openrouter", APIKey: "secret", Models: []string{"model"}}, status: "ready", reason: "configured"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			status, reason := tt.cfg.Readiness()
+			if status != tt.status || reason != tt.reason {
+				t.Fatalf("Readiness() = (%q, %q), want (%q, %q)", status, reason, tt.status, tt.reason)
+			}
+		})
+	}
+}

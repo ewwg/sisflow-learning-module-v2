@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
@@ -23,7 +24,14 @@ const (
 )
 
 type TelemetryHandler struct {
-	DB *sql.DB
+	DB         *sql.DB
+	OnAccepted func(context.Context, []AcceptedTelemetryEvent)
+}
+
+type AcceptedTelemetryEvent struct {
+	SessionID string
+	EventType string
+	Payload   json.RawMessage
 }
 
 type telemetryEvent struct {
@@ -225,6 +233,17 @@ func (h *TelemetryHandler) Handle(w http.ResponseWriter, r *http.Request) {
 	if err := tx.Commit(); err != nil {
 		http.Error(w, "commit telemetry transaction: "+err.Error(), http.StatusInternalServerError)
 		return
+	}
+	if h.OnAccepted != nil {
+		accepted := make([]AcceptedTelemetryEvent, 0)
+		for _, item := range prepared {
+			if item.status == "accepted" {
+				accepted = append(accepted, AcceptedTelemetryEvent{SessionID: item.event.SessionID, EventType: item.event.EventType, Payload: append(json.RawMessage(nil), item.event.Payload...)})
+			}
+		}
+		if len(accepted) > 0 {
+			h.OnAccepted(r.Context(), accepted)
+		}
 	}
 
 	response := telemetryBatchResponse{OK: true, Results: make([]telemetryEventResult, 0, len(prepared))}

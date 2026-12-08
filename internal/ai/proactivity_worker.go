@@ -254,27 +254,13 @@ func (w *ProactivityWorker) persistCandidate(ctx context.Context, sessionID stri
 	return item, true, nil
 }
 
+// Run is intentionally inert. The legacy polling loop is not started by the
+// server: autonomous AI work must be dispatched from an explicit significant
+// event, not from process startup or a periodic scan.
 func (w *ProactivityWorker) Run(ctx context.Context) error {
 	if w == nil || w.DB == nil {
 		return errors.New("AI proactivity worker is not configured")
 	}
-	interval := w.PollInterval
-	if interval <= 0 {
-		interval = defaultProactivityPollInterval
-	}
-	if _, err := w.RunOnce(ctx); err != nil && ctx.Err() == nil {
-		log.Printf("[AI][warn] event=ai.proactivity.run_once_failed error=%q", err)
-	}
-	ticker := time.NewTicker(interval)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-ticker.C:
-			if _, err := w.RunOnce(ctx); err != nil && ctx.Err() == nil {
-				log.Printf("[AI][warn] event=ai.proactivity.run_once_failed error=%q", err)
-			}
-		}
-	}
+	<-ctx.Done()
+	return ctx.Err()
 }

@@ -59,7 +59,7 @@ func TestSetStatusWritesImmutableLifecycleEvent(t *testing.T) {
 	mock.ExpectQuery(regexp.QuoteMeta("SELECT status FROM public.ai_interventions WHERE id=$1::uuid AND user_id=$2 FOR UPDATE")).
 		WithArgs("intervention-1", "local-user").WillReturnRows(sqlmock.NewRows([]string{"status"}).AddRow("pending"))
 	mock.ExpectQuery(regexp.QuoteMeta("UPDATE public.ai_interventions SET status=$3,updated_at=now() WHERE id=$1::uuid AND user_id=$2 RETURNING")+".*").
-		WithArgs("intervention-1", "local-user", "accepted").WillReturnRows(sqlmock.NewRows([]string{"id", "trigger_code", "conversation_id", "role", "priority", "title", "message", "reason", "evidence", "status", "created_at", "updated_at"}).AddRow("intervention-1", "repeated_learning_errors", "", "trainer", "normal", "Помощь", "Разберём", "Порог", "{}", "accepted", time.Now(), time.Now()))
+		WithArgs("intervention-1", "local-user", "accepted").WillReturnRows(sqlmock.NewRows([]string{"id", "trigger_code", "conversation_id", "role", "priority", "title", "message", "reason", "evidence", "status", "created_at", "updated_at"}).AddRow("intervention-1", "repeated_learning_errors", "", "trainer", "normal", "Помощь", "Разберём", "Порог", []byte(`{}`), "accepted", time.Now(), time.Now()))
 	mock.ExpectExec(regexp.QuoteMeta("INSERT INTO public.ai_intervention_events(intervention_id,user_id,event_type,actor,from_status,to_status) VALUES($1::uuid,$2,'status_changed','user',$3,$4)")).
 		WithArgs("intervention-1", "local-user", "pending", "accepted").WillReturnResult(sqlmock.NewResult(1, 1))
 	mock.ExpectCommit()

@@ -187,3 +187,36 @@ func TestNextOutputTokenLimit(t *testing.T) {
 		}
 	}
 }
+
+func TestServiceRoutesByRoleAndFallsBackToSharedModels(t *testing.T) {
+	provider := &recordingProvider{seen: []string{}}
+	service := NewService(Config{
+		Enabled: true, Provider: "openrouter", APIKey: "secret",
+		Models: []string{"shared-model"},
+		RoleModels: map[string][]string{
+			string(RoleTrainer): {"trainer-model"},
+		},
+	}, provider)
+	if _, model, err := service.ChatWithModelForRole(context.Background(), RoleTrainer, []Message{{Role: "user", Content: "test"}}); err != nil || model != "trainer-model" {
+		t.Fatalf("trainer route model=%q err=%v", model, err)
+	}
+	if _, model, err := service.ChatWithModelForRole(context.Background(), RoleOwner, []Message{{Role: "user", Content: "test"}}); err != nil || model != "shared-model" {
+		t.Fatalf("owner fallback model=%q err=%v", model, err)
+	}
+	if strings.Join(provider.seen, ",") != "trainer-model,shared-model" {
+		t.Fatalf("models tried: %v", provider.seen)
+	}
+}
+
+func TestServiceCanBeEnabledWithRoleModelsOnly(t *testing.T) {
+	service := NewService(Config{
+		Enabled: true, Provider: "openrouter", APIKey: "secret",
+		RoleModels: map[string][]string{string(RoleCurator): {"curator-model"}},
+	}, &recordingProvider{})
+	if !service.Enabled() {
+		t.Fatal("service should be enabled when at least one role model is configured")
+	}
+	if got := service.PublicStatus()["model"]; got != "role-specific" {
+		t.Fatalf("public model status = %v", got)
+	}
+}

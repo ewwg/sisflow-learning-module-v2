@@ -48,6 +48,7 @@ type learningApp struct {
 	concepts            map[string]mastery.Concept
 	stabilityWindowSize int
 	policyOutbox        *notifications.PolicyOutbox
+	aiTriggerDispatcher *ai.EventTriggerDispatcher
 
 	mu         sync.Mutex
 	sessions   map[string]*learningruntime.Session
@@ -428,12 +429,6 @@ func main() {
 				log.Printf("notification retry worker stopped: %v", err)
 			}
 		}()
-		proactivityWorker := ai.NewProactivityWorker(db, notificationService)
-		go func() {
-			if err := proactivityWorker.Run(context.Background()); err != nil && err != context.Canceled {
-				log.Printf("AI proactivity worker stopped: %v", err)
-			}
-		}()
 	}
 
 	// ─── App ──────────────────────────────────────────
@@ -468,14 +463,34 @@ func main() {
 	}
 	mux.Handle("/api/v1/governance/", &httpapi.GovernanceHandler{DB: db, ParticipantID: "local-user", AssigneeID: "sissy", Dispatch: governanceDispatch})
 	aiService := ai.NewService(cfg.LLM, nil)
-	aiHandler := &httpapi.AIChatHandler{Service: aiService, ContextBuilder: &ai.ContextBuilder{DB: db}, DataAccess: &ai.DataAccess{DB: db}}
+	aiPrompts := ai.NewPromptStore(filepath.Join("data", "ai", "prompts"))
+	aiContextBuilder := &ai.ContextBuilder{DB: db}
+	aiHandler := &httpapi.AIChatHandler{
+		Service: aiService, ContextBuilder: aiContextBuilder,
+		DataAccess: &ai.DataAccess{DB: db}, Prompts: aiPrompts,
+	}
+	var aiTriggerDispatcher *ai.EventTriggerDispatcher
 	if db != nil {
 		aiHandler.Conversations = &ai.ConversationStore{DB: db}
 		aiHandler.Memories = &ai.MemoryStore{DB: db}
 		aiHandler.Interventions = ai.NewInterventionManager(db)
+		roleInitiation := ai.NewOwnerInitiationWorker(db, aiService, aiContextBuilder, aiHandler.Conversations, aiHandler.Memories, notificationService, aiPrompts)
+		aiTriggerDispatcher = &ai.EventTriggerDispatcher{
+			DB: db,
+			Memories: &ai.LearningMemoryWriter{DB: db, Embed: aiService.Embed},
+			Initiate: func(ctx context.Context, role ai.Role, triggerContext string) (bool, error) {
+				return roleInitiation.RunRoleOnceWithContext(ctx, role, triggerContext)
+			},
+		}
+		app.aiTriggerDispatcher = aiTriggerDispatcher
 	}
 	mux.Handle("/api/v1/ai/", aiHandler)
-	log.Printf("[AI][info] event=ai.gateway.initialized configured=%t provider=%s model=%s api_key_present=%t proxy=%q timeout=%s", aiService.Enabled(), aiService.PublicStatus()["provider"], aiService.PublicStatus()["model"], strings.TrimSpace(cfg.LLM.APIKey) != "", aiProxyForLog(cfg.LLM.Proxy), cfg.LLM.EffectiveTimeout())
+	aiStatus, aiReason := aiService.Readiness()
+	if aiStatus == "misconfigured" {
+		log.Printf("[AI][error] event=ai.gateway.not_ready status=%s reason=%s provider=%s model=%s api_key_present=%t proxy=%q timeout=%s", aiStatus, aiReason, aiService.PublicStatus()["provider"], aiService.PublicStatus()["model"], strings.TrimSpace(cfg.LLM.APIKey) != "", aiProxyForLog(cfg.LLM.Proxy), cfg.LLM.EffectiveTimeout())
+	} else {
+		log.Printf("[AI][info] event=ai.gateway.initialized status=%s reason=%s provider=%s model=%s api_key_present=%t proxy=%q timeout=%s", aiStatus, aiReason, aiService.PublicStatus()["provider"], aiService.PublicStatus()["model"], strings.TrimSpace(cfg.LLM.APIKey) != "", aiProxyForLog(cfg.LLM.Proxy), cfg.LLM.EffectiveTimeout())
+	}
 	mux.HandleFunc("/api/v1/learning/", app.handleLearning)
 	mux.HandleFunc("/api/v1/assignments/execute", app.handleAssignmentExecute)
 
@@ -521,6 +536,23 @@ func main() {
 	mux.HandleFunc("/api/v1/progress/overview", progressOverviewHandler.Handle)
 
 	telemetryHandler := &httpapi.TelemetryHandler{DB: db}
+	if aiTriggerDispatcher != nil {
+		telemetryHandler.OnAccepted = func(_ context.Context, events []httpapi.AcceptedTelemetryEvent) {
+			for _, event := range events {
+				event := event
+				if event.EventType != "learning_attempt_completed" {
+					continue
+				}
+				go func() {
+					ctx, cancel := context.WithTimeout(context.Background(), ai.TriggerContextTimeout)
+					defer cancel()
+					if err := aiTriggerDispatcher.HandleTelemetryEvent(ctx, event.SessionID, event.EventType, event.Payload); err != nil {
+						log.Printf("[AI][warn] event=ai.trigger.dispatch_failed session_id=%q event_type=%q error=%q", event.SessionID, event.EventType, err)
+					}
+				}()
+			}
+		}
+	}
 	mux.HandleFunc("/api/v1/telemetry/batch", telemetryHandler.Handle)
 	mux.HandleFunc("/api/v1/telemetry/integrity", telemetryHandler.Integrity)
 
@@ -720,6 +752,7 @@ func (a *learningApp) syncLearningRuntimeEvents(sessionID, courseID string, acti
 	defer stmt.Close()
 	insertedAny := false
 	courseCompleted := false
+	triggerEvents := make([]httpapi.AcceptedTelemetryEvent, 0)
 	for index := syncedCount; index < len(events); index++ {
 		event := events[index]
 		kind := runtimeEventType(event.Type)
@@ -753,6 +786,9 @@ func (a *learningApp) syncLearningRuntimeEvents(sessionID, courseID string, acti
 		}
 		if inserted > 0 {
 			insertedAny = true
+			if kind == "learning_attempt_completed" {
+				triggerEvents = append(triggerEvents, httpapi.AcceptedTelemetryEvent{SessionID: sessionID, EventType: kind, Payload: append(json.RawMessage(nil), encoded...)})
+			}
 			if a.policyOutbox != nil {
 				if err := a.policyOutbox.EnqueueTx(context.Background(), tx, notifications.PolicyEvent{ID: eventID, Type: event.Type, UserKey: "local-user", Payload: payload}); err != nil {
 					return fmt.Errorf("enqueue notification policy event %d (%s): %w", index, event.Type, err)
@@ -783,6 +819,18 @@ func (a *learningApp) syncLearningRuntimeEvents(sessionID, courseID string, acti
 	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit runtime telemetry: %w", err)
+	}
+	if a.aiTriggerDispatcher != nil {
+		for _, event := range triggerEvents {
+			event := event
+			go func() {
+				ctx, cancel := context.WithTimeout(context.Background(), ai.TriggerContextTimeout)
+				defer cancel()
+				if err := a.aiTriggerDispatcher.HandleTelemetryEvent(ctx, event.SessionID, event.EventType, event.Payload); err != nil {
+					log.Printf("[AI][warn] event=ai.trigger.dispatch_failed session_id=%q event_type=%q error=%q", event.SessionID, event.EventType, err)
+				}
+			}()
+		}
 	}
 	for _, event := range events[syncedCount:] {
 		if event.Type == "course_completed" || event.Type == "screen_completed" {

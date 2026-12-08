@@ -23,8 +23,12 @@ func TestRoleEngineResolvesAllRolesAndOwnerSuperuser(t *testing.T) {
 	if owner.Authority != "superuser" {
 		t.Fatalf("owner authority=%q", owner.Authority)
 	}
-	if !strings.Contains(owner.Instruction, "не изменение БД") {
-		t.Fatalf("owner instruction lacks action boundary: %s", owner.Instruction)
+	ownerPrompt, err := NewPromptStore("").Role(RoleOwner)
+	if err != nil {
+		t.Fatalf("load Owner prompt: %v", err)
+	}
+	if !strings.Contains(ownerPrompt, "Не заявляй") {
+		t.Fatalf("Owner prompt lacks action boundary: %s", ownerPrompt)
 	}
 }
 

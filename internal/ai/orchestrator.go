@@ -64,30 +64,36 @@ func (o *Orchestrator) Chat(ctx context.Context, userID string, messages []Messa
 
 // ChatWithDecision applies the Decision Engine context gate before invoking the planner.
 func (o *Orchestrator) ChatWithDecision(ctx context.Context, userID string, messages []Message, decision Decision) (OrchestrationResult, error) {
+	return o.ChatWithDecisionForRole(ctx, userID, RoleCurator, messages, decision)
+}
+
+// ChatWithDecisionForRole keeps the selected role attached to every model call,
+// including retrieval planning and final response generation.
+func (o *Orchestrator) ChatWithDecisionForRole(ctx context.Context, userID string, role Role, messages []Message, decision Decision) (OrchestrationResult, error) {
 	if o == nil || o.LLM == nil {
 		return OrchestrationResult{}, errors.New("AI orchestrator is not configured")
 	}
 	if o.Data == nil {
-		answer, model, err := o.LLM.ChatWithModel(ctx, messages)
+		answer, model, err := o.LLM.ChatWithModelForRole(ctx, role, messages)
 		return OrchestrationResult{Answer: answer, Model: model, PlanningSkipped: "data_reader_unavailable"}, err
 	}
 	if !decision.ContextNeeded {
-		answer, model, err := o.LLM.ChatWithModel(ctx, messages)
+		answer, model, err := o.LLM.ChatWithModelForRole(ctx, role, messages)
 		return OrchestrationResult{Answer: answer, Model: model, PlanningSkipped: "decision_context_not_needed"}, err
 	}
 
 	planMessages := append([]Message{{Role: "system", Content: orchestratorPlannerInstruction(DataSources())}}, recentMessages(messages, 10)...)
 	log.Printf("[AI][info] event=ai.orchestrator.planning_started available_sources=%d", countAvailableSources(DataSources()))
-	planText, _, planErr := o.LLM.ChatWithModel(ctx, planMessages)
+	planText, _, planErr := o.LLM.ChatWithModelForRole(ctx, role, planMessages)
 	if planErr != nil {
 		log.Printf("[AI][warn] event=ai.orchestrator.planning_failed error=%q fallback=direct_chat", planErr.Error())
-		answer, model, err := o.LLM.ChatWithModel(ctx, messages)
+		answer, model, err := o.LLM.ChatWithModelForRole(ctx, role, messages)
 		return OrchestrationResult{Answer: answer, Model: model, PlanningSkipped: "planner_error"}, err
 	}
 	plan, parseErr := parseOrchestratorPlan(planText)
 	if parseErr != nil {
 		log.Printf("[AI][warn] event=ai.orchestrator.plan_rejected reason=%q fallback=direct_chat", parseErr.Error())
-		answer, model, err := o.LLM.ChatWithModel(ctx, messages)
+		answer, model, err := o.LLM.ChatWithModelForRole(ctx, role, messages)
 		return OrchestrationResult{Answer: answer, Model: model, PlanningSkipped: "invalid_plan"}, err
 	}
 	log.Printf("[AI][info] event=ai.orchestrator.plan_accepted requested_reads=%d", len(plan.Reads))
@@ -152,7 +158,7 @@ func (o *Orchestrator) ChatWithDecision(ctx context.Context, userID string, mess
 			Message{Role: "user", Content: "<sisflow_read_results>\n" + string(payload) + "\n</sisflow_read_results>"},
 		)
 	}
-	answer, model, err := o.LLM.ChatWithModel(ctx, finalMessages)
+	answer, model, err := o.LLM.ChatWithModelForRole(ctx, role, finalMessages)
 	if err != nil {
 		return result, err
 	}

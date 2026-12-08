@@ -42,6 +42,14 @@ func NewService(config Config, provider Provider) *Service {
 
 func (s *Service) Enabled() bool { return s != nil && s.config.IsEnabled() }
 
+// Readiness returns a safe operational status and reason for diagnostics.
+func (s *Service) Readiness() (string, string) {
+	if s == nil {
+		return "misconfigured", "service_unavailable"
+	}
+	return s.config.Readiness()
+}
+
 // RequestTimeout returns the configured end-to-end AI request timeout.
 // A zero value means that the service does not impose its own deadline.
 func (s *Service) RequestTimeout() time.Duration {
@@ -55,10 +63,14 @@ func (s *Service) PublicStatus() map[string]any {
 	if s == nil {
 		return map[string]any{"enabled": false, "provider": "", "model": ""}
 	}
+	model := firstModel(s.config)
+	if model == "" && len(s.config.RoleModels) > 0 {
+		model = "role-specific"
+	}
 	return map[string]any{
 		"enabled":  s.config.IsEnabled(),
 		"provider": s.config.Provider,
-		"model":    firstModel(s.config),
+		"model":    model,
 	}
 }
 
@@ -68,6 +80,19 @@ func (s *Service) Chat(ctx context.Context, messages []Message) (string, error) 
 }
 
 func (s *Service) ChatWithModel(ctx context.Context, messages []Message) (string, string, error) {
+	return s.chatWithModels(ctx, s.config.ModelList(), messages)
+}
+
+// ChatWithModelForRole routes a role's work to its configured model list,
+// falling back to the shared model list when no role override exists.
+func (s *Service) ChatWithModelForRole(ctx context.Context, role Role, messages []Message) (string, string, error) {
+	if s == nil {
+		return "", "", ErrNotConfigured
+	}
+	return s.chatWithModels(ctx, s.config.ModelsForRole(role), messages)
+}
+
+func (s *Service) chatWithModels(ctx context.Context, models []string, messages []Message) (string, string, error) {
 	started := time.Now()
 	if !s.Enabled() {
 		log.Printf("[AI][error] event=ai.request.rejected reason=not_configured")
@@ -77,7 +102,9 @@ func (s *Service) ChatWithModel(ctx context.Context, messages []Message) (string
 		log.Printf("[AI][error] event=ai.request.rejected reason=provider_adapter_unavailable")
 		return "", "", errors.New("AI provider adapter is unavailable")
 	}
-	models := s.config.ModelList()
+	if len(models) == 0 {
+		return "", "", ErrNotConfigured
+	}
 	log.Printf("[AI][info] event=ai.request.started provider=%q models=%q message_count=%d timeout=%s proxy=%q", s.config.Provider, models, len(messages), s.config.EffectiveTimeout(), safeProxyURL(s.config.Proxy))
 	// Deliberately verbose: this is a single-user deployment and the log is the diagnostic record.
 	log.Printf("[AI][debug] event=ai.conversation.input system_instruction=%q messages=%+v", s.config.SystemInstruction, messages)
@@ -456,7 +483,7 @@ func DefaultConfig() Config {
 		Temperature:       0.7,
 		MaxOutputTokens:   500,
 		TimeoutSeconds:    180,
-		SystemInstruction: "Ты — AI-куратор SisFlow. Общайся уважительно, ясно и доброжелательно. Отвечай на вопрос пользователя, не выдумывай сведения о платформе и не утверждай, что выполнял действия, которых не выполнял. Если контекста недостаточно, прямо скажи об этом и уточни необходимое.",
+		SystemInstruction: "",
 	}
 }
 
