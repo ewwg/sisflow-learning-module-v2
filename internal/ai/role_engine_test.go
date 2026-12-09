@@ -38,3 +38,20 @@ func TestRoleEngineKeepsCurrentRoleWhenNoNewRoleRequested(t *testing.T) {
 		t.Fatalf("got role %q", got.ID)
 	}
 }
+
+func TestTrainerPromptDefinesLongitudinalTeachingBehavior(t *testing.T) {
+	trainerPrompt, err := NewPromptStore("").Role(RoleTrainer)
+	if err != nil {
+		t.Fatalf("load Trainer prompt: %v", err)
+	}
+	for _, required := range []string{
+		"Непрерывность обучения",
+		"Не считай один правильный ответ доказательством освоения навыка",
+		"Если прежний подход не помог, измени его",
+		"Не выдумывай названия существующих курсов",
+	} {
+		if !strings.Contains(trainerPrompt, required) {
+			t.Errorf("Trainer prompt missing %q", required)
+		}
+	}
+}

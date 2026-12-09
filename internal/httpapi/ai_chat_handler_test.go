@@ -118,3 +118,35 @@ func TestAIInterventionEventsRouteRequiresConfiguredStore(t *testing.T) {
 		t.Fatalf("status=%d body=%s", response.Code, response.Body.String())
 	}
 }
+
+func TestTrimAIHistoryKeepsRecentMessagesWithinWindowAndBudget(t *testing.T) {
+	messages := []ai.Message{
+		{Role: "user", Content: "old-1"},
+		{Role: "assistant", Content: "old-2"},
+		{Role: "user", Content: "middle-1"},
+		{Role: "assistant", Content: "middle-2"},
+		{Role: "user", Content: "latest"},
+	}
+	got := trimAIHistory(messages, 4, 100)
+	if len(got) != 4 || got[0].Content != "old-2" || got[len(got)-1].Content != "latest" {
+		t.Fatalf("unexpected sliding window: %+v", got)
+	}
+
+	long := []ai.Message{
+		{Role: "user", Content: strings.Repeat("a", 60)},
+		{Role: "assistant", Content: strings.Repeat("b", 60)},
+		{Role: "user", Content: "latest"},
+	}
+	got = trimAIHistory(long, 10, 70)
+	if len(got) != 2 || got[len(got)-1].Content != "latest" {
+		t.Fatalf("character budget did not retain the most recent exchange: %+v", got)
+	}
+}
+
+func TestFormatAIMemoryContextIsBounded(t *testing.T) {
+	memories := []ai.Memory{{Type: "fact", CreatedAt: "yesterday", Content: strings.Repeat("x", 1000)}}
+	got := formatAIMemoryContext(memories, 200)
+	if len([]rune(got)) > 200 {
+		t.Fatalf("memory context exceeded budget: %d", len([]rune(got)))
+	}
+}

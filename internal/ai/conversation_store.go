@@ -128,7 +128,7 @@ func (s *ConversationStore) History(ctx context.Context, conversationID string, 
 	if limit < 1 || limit > 100 {
 		limit = 30
 	}
-	rows, err := s.DB.QueryContext(ctx, `SELECT role,content FROM (SELECT id,role,content,created_at FROM public.ai_conversation_messages
+	rows, err := s.DB.QueryContext(ctx, `SELECT id,role,content FROM (SELECT id,role,content,created_at FROM public.ai_conversation_messages
         WHERE conversation_id=$1::uuid AND role IN ('user','assistant') ORDER BY created_at DESC,id DESC LIMIT $2) q ORDER BY created_at,id`, conversationID, limit)
 	if err != nil {
 		return nil, fmt.Errorf("load AI conversation history: %w", err)
@@ -137,7 +137,7 @@ func (s *ConversationStore) History(ctx context.Context, conversationID string, 
 	out := []Message{}
 	for rows.Next() {
 		var m Message
-		if err := rows.Scan(&m.Role, &m.Content); err != nil {
+		if err := rows.Scan(&m.ID, &m.Role, &m.Content); err != nil {
 			return nil, err
 		}
 		out = append(out, m)
@@ -174,10 +174,16 @@ func (s *ConversationStore) SetRole(ctx context.Context, userID, conversationID,
 // previous conversation history.
 type ConversationMessageMatch struct {
 	ConversationID string    `json:"conversation_id"`
+	ActiveRole     string    `json:"active_role"`
 	Role           string    `json:"role"`
 	Content        string    `json:"content"`
 	CreatedAt      time.Time `json:"created_at"`
 	Similarity     float64   `json:"similarity"`
+}
+
+type ConversationEmbeddingCandidate struct {
+	MessageID int64  `json:"message_id"`
+	Content   string `json:"content"`
 }
 
 // IndexEmbedding stores the vector representation of a persisted conversation
@@ -204,6 +210,17 @@ func (s *ConversationStore) IndexEmbedding(ctx context.Context, messageID int64,
 // SearchSimilarMessages retrieves semantically related messages across this
 // user's conversations, excluding the message currently being indexed.
 func (s *ConversationStore) SearchSimilarMessages(ctx context.Context, userID string, embedding []float64, excludeMessageID int64, limit int) ([]ConversationMessageMatch, error) {
+	return s.searchSimilarMessages(ctx, userID, embedding, excludeMessageID, "", limit)
+}
+
+// SearchSimilarMessagesExcludingConversation retrieves relevant messages from
+// the user's other conversations. The active role is returned as provenance,
+// but retrieval is intentionally shared across roles.
+func (s *ConversationStore) SearchSimilarMessagesExcludingConversation(ctx context.Context, userID string, embedding []float64, excludeMessageID int64, excludeConversationID string, limit int) ([]ConversationMessageMatch, error) {
+	return s.searchSimilarMessages(ctx, userID, embedding, excludeMessageID, strings.TrimSpace(excludeConversationID), limit)
+}
+
+func (s *ConversationStore) searchSimilarMessages(ctx context.Context, userID string, embedding []float64, excludeMessageID int64, excludeConversationID string, limit int) ([]ConversationMessageMatch, error) {
 	if s == nil || s.DB == nil {
 		return nil, errors.New("conversation store database is unavailable")
 	}
@@ -214,19 +231,19 @@ func (s *ConversationStore) SearchSimilarMessages(ctx context.Context, userID st
 		limit = 5
 	}
 	rows, err := s.DB.QueryContext(ctx, `
-		SELECT c.id::text,m.role,m.content,m.created_at,
+		SELECT c.id::text,c.active_role,m.role,m.content,m.created_at,
 		       (1-(e.embedding <=> $2::vector))::double precision AS similarity
 		FROM public.ai_conversation_message_embeddings e
 		JOIN public.ai_conversation_messages m ON m.id=e.message_id
 		JOIN public.ai_conversations c ON c.id=m.conversation_id
 		WHERE c.user_id=$1
-		  AND c.status='active'
 		  AND m.role IN ('user','assistant')
 		  AND m.id<>$3
+		  AND (NULLIF($5,'') IS NULL OR c.id<>NULLIF($5,'')::uuid)
 		  AND (1-(e.embedding <=> $2::vector)) >= 0.65
 		ORDER BY e.embedding <=> $2::vector
 		LIMIT $4`,
-		userID, vectorLiteral(embedding), excludeMessageID, limit)
+		userID, vectorLiteral(embedding), excludeMessageID, limit, excludeConversationID)
 	if err != nil {
 		return nil, fmt.Errorf("search semantic AI conversation history: %w", err)
 	}
@@ -234,10 +251,73 @@ func (s *ConversationStore) SearchSimilarMessages(ctx context.Context, userID st
 	out := make([]ConversationMessageMatch, 0, limit)
 	for rows.Next() {
 		var item ConversationMessageMatch
-		if err := rows.Scan(&item.ConversationID, &item.Role, &item.Content, &item.CreatedAt, &item.Similarity); err != nil {
+		if err := rows.Scan(&item.ConversationID, &item.ActiveRole, &item.Role, &item.Content, &item.CreatedAt, &item.Similarity); err != nil {
 			return nil, err
 		}
 		out = append(out, item)
 	}
 	return out, rows.Err()
+}
+
+// MessagesNeedingEmbedding returns a bounded page of conversation messages
+// that have no vector or were indexed with a different embedding model.
+func (s *ConversationStore) MessagesNeedingEmbedding(ctx context.Context, userID, model string, afterID int64, limit int) ([]ConversationEmbeddingCandidate, error) {
+	if s == nil || s.DB == nil {
+		return nil, errors.New("conversation store database is unavailable")
+	}
+	if strings.TrimSpace(model) == "" {
+		return nil, errors.New("embedding model is required")
+	}
+	if afterID < 0 {
+		return nil, errors.New("after_id cannot be negative")
+	}
+	if limit < 1 || limit > 50 {
+		limit = 10
+	}
+	rows, err := s.DB.QueryContext(ctx, `
+		SELECT m.id,m.content
+		FROM public.ai_conversation_messages m
+		JOIN public.ai_conversations c ON c.id=m.conversation_id
+		LEFT JOIN public.ai_conversation_message_embeddings e ON e.message_id=m.id
+		WHERE c.user_id=$1
+		  AND m.role IN ('user','assistant')
+		  AND m.id>$2
+		  AND (e.message_id IS NULL OR e.embedding_model IS DISTINCT FROM $3)
+		ORDER BY m.id
+		LIMIT $4`, userID, afterID, model, limit)
+	if err != nil {
+		return nil, fmt.Errorf("list conversation messages needing embeddings: %w", err)
+	}
+	defer rows.Close()
+	items := make([]ConversationEmbeddingCandidate, 0, limit)
+	for rows.Next() {
+		var item ConversationEmbeddingCandidate
+		if err := rows.Scan(&item.MessageID, &item.Content); err != nil {
+			return nil, err
+		}
+		items = append(items, item)
+	}
+	return items, rows.Err()
+}
+
+func (s *ConversationStore) CountMessagesNeedingEmbedding(ctx context.Context, userID, model string) (int, error) {
+	if s == nil || s.DB == nil {
+		return 0, errors.New("conversation store database is unavailable")
+	}
+	if strings.TrimSpace(model) == "" {
+		return 0, errors.New("embedding model is required")
+	}
+	var count int
+	err := s.DB.QueryRowContext(ctx, `
+		SELECT COUNT(*)
+		FROM public.ai_conversation_messages m
+		JOIN public.ai_conversations c ON c.id=m.conversation_id
+		LEFT JOIN public.ai_conversation_message_embeddings e ON e.message_id=m.id
+		WHERE c.user_id=$1
+		  AND m.role IN ('user','assistant')
+		  AND (e.message_id IS NULL OR e.embedding_model IS DISTINCT FROM $2)`, userID, model).Scan(&count)
+	if err != nil {
+		return 0, fmt.Errorf("count conversation messages needing embeddings: %w", err)
+	}
+	return count, nil
 }

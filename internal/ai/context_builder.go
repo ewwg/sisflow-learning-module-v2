@@ -220,7 +220,6 @@ func (b *ContextBuilder) Build(ctx context.Context, userID string) (string, erro
 		return "", err
 	}
 	log.Printf("[AI][info] event=ai.context.built user_id=%q modules=%d courses=%d mapped_skills=%d skill_profiles=%d sessions=%d events=%d history=%d concept_states=%d mechanic_states=%d review_states=%d exercise_evidence=%d unavailable=%q bytes=%d", userID, len(snapshot.Curriculum), len(snapshot.Courses), countMappedSkills(snapshot.Curriculum), len(snapshot.Skills), len(snapshot.Sessions), len(snapshot.Events), snapshot.LearningHistory.TotalEvents, len(snapshot.ConceptStates), len(snapshot.MechanicStates), len(snapshot.ReviewStates), len(snapshot.ExerciseEvidence), snapshot.Unavailable, len(content))
-	log.Printf("[AI][debug] event=ai.context.snapshot content=%q", content)
 	return content, nil
 }
 

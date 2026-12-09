@@ -13,7 +13,6 @@ import { NavLink, Link, useLocation } from "react-router-dom";
 const NAV_ITEMS = [
     { to: "/assignments", label: "Мои назначения", icon: "clipboard" },
     { to: "/calendar", label: "Календарь обучения", icon: "calendar" },
-    { to: "/ai", label: "AI-куратор", icon: "sparkle" },
     { to: "/lessons", label: "Lessons", icon: "book" },
     { to: "/progress", label: "Analytics", icon: "chart" },
     { to: "/history", label: "Activity History", icon: "clock" },
@@ -23,6 +22,15 @@ const NAV_ITEMS = [
     { to: "/course-authoring", label: "Конструктор курсов", icon: "edit" },
     { to: "/kb", label: "База знаний", icon: "book" },
     { to: "/settings", label: "Settings", icon: "settings" },
+];
+
+// Все четыре AI-роли доступны из одного общего меню. Каждая роль открывает
+// отдельный экран и собственную историю бесед, но использует общий AI Core.
+const AI_ROLE_ITEMS = [
+    { to: "/ai", label: "AI-куратор", icon: "sparkle" },
+    { to: "/trainer", label: "Тренер", icon: "cap" },
+    { to: "/psychologist", label: "Психолог", icon: "user" },
+    { to: "/owner", label: "Хозяин", icon: "settings" },
 ];
 
 // SisFlow conditioning-экраны — отдельная группа, чтобы визуально выделить
@@ -88,6 +96,25 @@ function DefaultSidebar() {
     return (
         <aside className="app__sidebar">
             <Logo />
+            <div className="app__nav-group app__nav-group--roles">
+                <div className="app__nav-group-label">AI-роли</div>
+                <nav className="app__nav" aria-label="Роли AI SisFlow">
+                    {AI_ROLE_ITEMS.map((item) => (
+                        <NavLink
+                            key={item.to}
+                            to={item.to}
+                            className={({ isActive }) =>
+                                "app__nav-item" + (isActive ? " is-active" : "")
+                            }
+                        >
+                            <span className="app__nav-icon">
+                                <Icon name={item.icon} size={20} />
+                            </span>
+                            <span className="app__nav-label">{item.label}</span>
+                        </NavLink>
+                    ))}
+                </nav>
+            </div>
             <nav className="app__nav">
                 {NAV_ITEMS.map((item) => (
                     <NavLink

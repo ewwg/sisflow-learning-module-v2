@@ -92,92 +92,43 @@ func (w *OwnerInitiationWorker) RunRoleOnceWithContext(ctx context.Context, role
 	openingPrompt := "Ты действуешь в роли " + roleContext.Title + " системы SisFlow.\n" + rolePrompt + `
 Сформулируй естественное первое сообщение пользователю по указанным основанию и теме. Не упоминай внутренние процессы, модели или телеметрию.`
 
-	contextText := ""
-	if w.Context != nil {
-		contextText, err = w.Context.Build(ctx, ownerInitiationUserID)
-		if err != nil {
-			return false, fmt.Errorf("build AI role context: %w", err)
-		}
+	orchestrator := NewOrchestrator(w.Service, &DataAccess{DB: w.DB})
+	orchestrator.Memories = w.Memories
+	trigger := strings.TrimSpace(triggerContext)
+	if trigger == "" {
+		trigger = "Проверь, есть ли актуальное основание для инициативного контакта с пользователем. Если для оценки требуются сведения о пользователе, самостоятельно запроси их через общий инструмент search_user_context."
 	}
-	if strings.TrimSpace(triggerContext) != "" {
-		contextText += "\n\nКОНКРЕТНОЕ СОБЫТИЕ, КОТОРОЕ ВЫЗВАЛО ПРОВЕРКУ ИНИЦИАТИВЫ:\n" + triggerContext
-	}
-	memoryText := ""
-	memoryQuery := ""
-	var retrievedMemories []Memory
-	retrievalMode := ""
-	var historyMatches []ConversationMessageMatch
-	query := strings.TrimSpace(contextText)
-	if len([]rune(query)) > 3500 {
-		query = string([]rune(query)[:3500])
-	}
-	if query != "" {
-		vector, _, embedErr := w.Service.Embed(ctx, query)
-		memoryQuery = query
-		if w.Memories != nil {
-			// Memory retrieval must remain available when the embedding provider is
-			// temporarily unavailable. Search falls back to Russian full text when
-			// the query vector is absent or invalid.
-			memoryVector := vector
-			if embedErr != nil || len(memoryVector) != 1536 {
-				memoryVector = nil
-			}
-			found, mode, searchErr := w.Memories.Search(ctx, ownerInitiationUserID, query, memoryVector, 8)
-			if searchErr != nil {
-				log.Printf("[AI][warn] event=ai.owner_initiation.memory_search_failed mode=%q error=%q", mode, searchErr)
-			} else if len(found) > 0 {
-				retrievedMemories, retrievalMode = found, mode
-				var b strings.Builder
-				b.WriteString("РЕЛЕВАНТНАЯ ДОЛГОВРЕМЕННАЯ ПАМЯТЬ (" + mode + "):\n")
-				for _, item := range found {
-					fmt.Fprintf(&b, "- [%s] %s\n", item.Type, item.Content)
-				}
-				memoryText += b.String()
-				log.Printf("[AI][info] event=ai.owner_initiation.memory_retrieved mode=%s count=%d", mode, len(found))
-			}
-		}
-		if embedErr == nil && len(vector) == 1536 && w.Conversations != nil {
-			matches, searchErr := w.Conversations.SearchSimilarMessages(ctx, ownerInitiationUserID, vector, 0, 8)
-			if searchErr == nil && len(matches) > 0 {
-				historyMatches = matches
-				var b strings.Builder
-				b.WriteString("РЕЛЕВАНТНЫЕ ФРАГМЕНТЫ ИСТОРИИ ДИАЛОГОВ (pgvector):\n")
-				for _, item := range matches {
-					fmt.Fprintf(&b, "- [%s] %s\n", item.Role, item.Content)
-				}
-				memoryText += b.String()
-			}
-		} else if embedErr != nil {
-			log.Printf("[AI][debug] event=ai.owner_initiation.embedding_unavailable error=%q", embedErr)
-		}
-	}
-
 	decisionMessages := []Message{
 		{Role: "system", Content: decisionPrompt},
-		{Role: "user", Content: "Текущий контекст SisFlow:\n" + contextText + "\n\n" + memoryText},
+		{Role: "user", Content: "Событие/основание для проверки инициативы:\n" + trigger},
 	}
-	decisionRaw, decisionModel, err := w.Service.ChatWithModelForRole(ctx, role, decisionMessages)
+	decisionResult, err := orchestrator.ChatWithDecisionAndEmbeddingForRole(
+		ctx, ownerInitiationUserID, role, decisionMessages, Decision{}, nil, w.Service.EmbeddingModel(), "", 0,
+	)
 	if err != nil {
 		return false, fmt.Errorf("ask AI role for initiation decision: %w", err)
 	}
-	decision, err := parseOwnerInitiationDecision(decisionRaw)
+	decision, err := parseOwnerInitiationDecision(decisionResult.Answer)
 	if err != nil {
-		return false, fmt.Errorf("parse Owner initiation decision from %s: %w", decisionModel, err)
+		return false, fmt.Errorf("parse Owner initiation decision from %s: %w", decisionResult.Model, err)
 	}
 	if decision.Decision == "no_action" {
-		log.Printf("[AI][info] event=ai.role_initiation.no_action reason=%q", decision.Reason)
+		log.Printf("[AI][info] event=ai.role_initiation.no_action role=%q reason=%q tool_calls=%d sources=%q", role, decision.Reason, decisionResult.ToolCalls, decisionResult.SourcesUsed)
 		return false, nil
 	}
 
 	openingMessages := []Message{
 		{Role: "system", Content: openingPrompt},
-		{Role: "user", Content: "Причина инициативы: " + decision.Reason + "\nТема: " + decision.Topic + "\n\nКонтекст SisFlow:\n" + contextText + "\n\n" + memoryText},
+		{Role: "user", Content: "Причина инициативы: " + decision.Reason + "\nТема: " + decision.Topic + "\nСобытие/основание: " + trigger},
 	}
-	opening, model, err := w.Service.ChatWithModelForRole(ctx, role, openingMessages)
+	openingResult, err := orchestrator.ChatWithDecisionAndEmbeddingForRole(
+		ctx, ownerInitiationUserID, role, openingMessages, Decision{}, nil, w.Service.EmbeddingModel(), "", 0,
+	)
 	if err != nil {
 		return false, fmt.Errorf("generate AI role opening message: %w", err)
 	}
-	opening = strings.TrimSpace(opening)
+	opening := strings.TrimSpace(openingResult.Answer)
+	model := openingResult.Model
 	if opening == "" {
 		return false, errors.New("Owner generated an empty opening message")
 	}
@@ -225,11 +176,6 @@ func (w *OwnerInitiationWorker) RunRoleOnceWithContext(ctx context.Context, role
 			log.Printf("[AI][warn] event=ai.role_initiation.opening_embedding_failed message_id=%d error=%q", savedOpening.ID, indexErr)
 		}
 	}
-	if w.Memories != nil && len(retrievedMemories) > 0 {
-		if auditErr := w.Memories.RecordRetrieval(ctx, ownerInitiationUserID, conversation.ID, memoryQuery, retrievalMode, retrievedMemories); auditErr != nil {
-			log.Printf("[AI][warn] event=ai.role_initiation.memory_audit_failed error=%q", auditErr)
-		}
-	}
 	if w.Notifications != nil {
 		if err := w.Notifications.Send(ctx, notifications.Message{
 			UserKey: ownerInitiationUserID, Type: "info",
@@ -244,7 +190,7 @@ func (w *OwnerInitiationWorker) RunRoleOnceWithContext(ctx context.Context, role
 			log.Printf("[AI][warn] event=ai.role_initiation.notification_failed conversation_id=%q error=%q", conversation.ID, err)
 		}
 	}
-	log.Printf("[AI][info] event=ai.role_initiation.started role=%q conversation_id=%q topic=%q model=%q semantic_history_matches=%d", role, conversation.ID, decision.Topic, model, len(historyMatches))
+	log.Printf("[AI][info] event=ai.role_initiation.started role=%q conversation_id=%q topic=%q model=%q decision_tool_calls=%d decision_sources=%q opening_tool_calls=%d opening_sources=%q", role, conversation.ID, decision.Topic, model, decisionResult.ToolCalls, decisionResult.SourcesUsed, openingResult.ToolCalls, openingResult.SourcesUsed)
 	return true, nil
 }
 

@@ -1,15 +1,19 @@
 package ai
 
 import (
+	"fmt"
 	"strings"
 )
 
-// Decision is a bounded interpretation of the current request. It describes
-// how the shared AI core should respond; it does not authorize side effects.
+// Decision is a bounded interpretation of response style and safety. It does
+// not decide whether prior context may be retrieved or which sources are read.
 type Decision struct {
-	Intent           string   `json:"intent"`
-	ResponseMode     string   `json:"response_mode"`
-	ContextNeeded    bool     `json:"context_needed"`
+	Intent       string `json:"intent"`
+	ResponseMode string `json:"response_mode"`
+	// Deprecated: retrieval is model-directed through search_user_context.
+	// Kept in metadata for backward compatibility; it is never a retrieval gate.
+	ContextNeeded bool `json:"context_needed,omitempty"`
+	// Deprecated: source selection belongs to the model's tool arguments.
 	SuggestedSources []string `json:"suggested_sources,omitempty"`
 	ActionClass      string   `json:"action_class"`
 	Reason           string   `json:"reason"`
@@ -29,25 +33,18 @@ func NewDecisionEngine() *DecisionEngine { return &DecisionEngine{} }
 // personality, mental state, motivation, or skill level from telemetry.
 func (e *DecisionEngine) Decide(input DecisionInput) Decision {
 	msg := strings.ToLower(strings.TrimSpace(input.Message))
-	decision := Decision{Intent: "dialogue", ResponseMode: "dialogue", ActionClass: "read_only_or_no_action", Reason: "Обычный диалог; дополнительные данные не требуются."}
-	if containsAny(msg, "продолжи", "как мы решили", "мы обсуждали", "в прошлый раз", "ты помнишь", "что я говорил", "предыдущий разговор", "вернёмся к", "вернемся к", "continue", "as discussed", "last time") {
-		decision.Intent = "continuity"
-		decision.ResponseMode = "contextual_dialogue"
-		decision.ContextNeeded = true
-		decision.SuggestedSources = []string{"conversation_history", "learning_history"}
-		decision.Reason = "Пользователь ссылается на предыдущий контекст или просит продолжить ранее начатую работу."
-	} else if containsAny(msg, "прогресс", "статист", "метрик", "телеметр", "истори", "сесси", "результат", "мои ответы", "ошиб", "активност", "progress", "analytics", "telemetry", "history", "sessions") {
+	decision := Decision{Intent: "dialogue", ResponseMode: "dialogue", ActionClass: "read_only_or_no_action", Reason: "Обычный диалог; при необходимости дополнительный контекст запрашивается через общий инструмент."}
+	// DecisionEngine classifies response style only. It never decides whether
+	// the model may access prior context; every role receives the same shared
+	// search_user_context tool and the LLM chooses when to call it.
+	if containsAny(msg, "прогресс", "статист", "метрик", "телеметр", "истори", "сесси", "результат", "мои ответы", "ошиб", "активност", "уведомлен", "progress", "analytics", "telemetry", "history", "sessions", "notification") {
 		decision.Intent = "analytics"
 		decision.ResponseMode = "analysis"
-		decision.ContextNeeded = true
-		decision.SuggestedSources = []string{"telemetry", "sessions", "answers", "learning_history"}
-		decision.Reason = "Запрос содержит признаки анализа активности, результатов или истории SisFlow."
-	} else if containsAny(msg, "научи", "объясни", "урок", "упражнен", "трениров", "практик", "проверь мой ответ", "обуч", "lesson", "exercise", "teach") {
+		decision.Reason = "Запрос содержит признаки анализа активности или результатов SisFlow."
+	} else if containsAny(msg, "научи", "объясни", "урок", "упражнен", "трениров", "практик", "проверь мой ответ", "обуч", "не понял", "не понимаю", "не получается", "не могу разобраться", "путаю", "путается", "трудно понять", "сложно понять", "давай разберём", "давай разберем", "lesson", "exercise", "teach") {
 		decision.Intent = "learning"
 		decision.ResponseMode = "mentoring"
-		decision.ContextNeeded = true
-		decision.SuggestedSources = []string{"knowledge_base", "answers", "learning_history"}
-		decision.Reason = "Запрос относится к обучению или практике; учебный контекст может улучшить ответ."
+		decision.Reason = "Запрос относится к обучению или практике."
 	} else if containsAny(msg, "чувств", "пережива", "тревог", "тревож", "страшно", "стыд", "поддержи", "эмоци", "отношени", "feeling", "anxious") {
 		decision.Intent = "reflection"
 		decision.ResponseMode = "supportive_dialogue"
@@ -55,14 +52,10 @@ func (e *DecisionEngine) Decide(input DecisionInput) Decision {
 	} else if containsAny(msg, "база знаний", "найди заметк", "найди материал", "документац", "спецификац", "knowledge base", "find note") {
 		decision.Intent = "curation"
 		decision.ResponseMode = "curation"
-		decision.ContextNeeded = true
-		decision.SuggestedSources = []string{"knowledge_base"}
 		decision.Reason = "Запрос предполагает поиск материалов или знаний SisFlow."
 	} else if input.Role.ID == RoleOwner && containsAny(msg, "настройк", "конфиг", "архитектур", "систем", "бд", "базе данных", "миграц", "sql", "api", "код", "сервер") {
 		decision.Intent = "owner_control"
 		decision.ResponseMode = "owner_assistance"
-		decision.ContextNeeded = true
-		decision.SuggestedSources = []string{"knowledge_base", "conversation_history", "telemetry"}
 		decision.Reason = "Владелец запрашивает системную или административную помощь."
 	}
 	if input.Role.ID == RolePsychologist {
@@ -75,19 +68,16 @@ func (e *DecisionEngine) Decide(input DecisionInput) Decision {
 }
 
 func (d Decision) SystemInstruction() string {
-	sources := strings.Join(d.SuggestedSources, ", ")
-	return "РЕШЕНИЕ DECISION ENGINE (вспомогательная маршрутизация, не факт о пользователе): intent=" + d.Intent +
-		"; response_mode=" + d.ResponseMode + "; context_needed=" + boolText(d.ContextNeeded) + "; suggested_sources=" + sources +
-		". Основание: " + d.Reason +
-		". Это решение не даёт разрешения на запись, удаление, изменение настроек или запуск действий. " +
-		"Не делай выводов о психологических свойствах, характере или устойчивых навыках пользователя на основании этой классификации."
-}
-
-func boolText(v bool) string {
-	if v {
-		return "true"
+	var b strings.Builder
+	fmt.Fprintf(&b, "РЕЖИМ ОТВЕТА (вспомогательная классификация): intent=%s; response_mode=%s; action_class=%s. Основание: %s. ", d.Intent, d.ResponseMode, d.ActionClass, d.Reason)
+	b.WriteString("Эта классификация определяет только стиль и рамки ответа; она не выбирает источники данных и не управляет извлечением контекста. ")
+	b.WriteString("Это решение не даёт разрешения на запись, удаление, изменение настроек или запуск действий. Не делай выводов о психологических свойствах, характере или устойчивых навыках пользователя на основании этой классификации.")
+	if len(d.SafetyBoundaries) > 0 {
+		b.WriteString(" Дополнительные ограничения роли: ")
+		b.WriteString(strings.Join(d.SafetyBoundaries, "; "))
+		b.WriteString(".")
 	}
-	return "false"
+	return b.String()
 }
 
 func containsAny(s string, terms ...string) bool {

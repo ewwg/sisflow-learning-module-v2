@@ -20,8 +20,14 @@ var ErrNotConfigured = errors.New("AI provider is not configured")
 
 // Message is the provider-neutral conversation message shape.
 type Message struct {
-	Role    string `json:"role"`
-	Content string `json:"content"`
+	ID               int64           `json:"-"` // database id is internal retrieval provenance, never client-controlled
+	Role             string          `json:"role"`
+	Content          string          `json:"content"`
+	ToolCalls        []ToolCall      `json:"tool_calls,omitempty"`
+	ToolCallID       string          `json:"tool_call_id,omitempty"`
+	Name             string          `json:"name,omitempty"`
+	Reasoning        string          `json:"reasoning,omitempty"`
+	ReasoningDetails json.RawMessage `json:"reasoning_details,omitempty"`
 }
 
 type Provider interface {
@@ -48,6 +54,15 @@ func (s *Service) Readiness() (string, string) {
 		return "misconfigured", "service_unavailable"
 	}
 	return s.config.Readiness()
+}
+
+// EmbeddingModel returns the configured embedding model identifier. It is
+// used to keep vector retrieval within a single embedding space.
+func (s *Service) EmbeddingModel() string {
+	if s == nil {
+		return ""
+	}
+	return strings.TrimSpace(s.config.EmbeddingModel)
 }
 
 // RequestTimeout returns the configured end-to-end AI request timeout.
@@ -106,8 +121,8 @@ func (s *Service) chatWithModels(ctx context.Context, models []string, messages 
 		return "", "", ErrNotConfigured
 	}
 	log.Printf("[AI][info] event=ai.request.started provider=%q models=%q message_count=%d timeout=%s proxy=%q", s.config.Provider, models, len(messages), s.config.EffectiveTimeout(), safeProxyURL(s.config.Proxy))
-	// Deliberately verbose: this is a single-user deployment and the log is the diagnostic record.
-	log.Printf("[AI][debug] event=ai.conversation.input system_instruction=%q messages=%+v", s.config.SystemInstruction, messages)
+	// Log operational metadata only; conversation content and model output are private data.
+	log.Printf("[AI][debug] event=ai.conversation.input message_count=%d input_chars=%d", len(messages), messageContentLength(messages))
 	var lastErr error
 	for index, model := range models {
 		attemptStarted := time.Now()
@@ -117,7 +132,7 @@ func (s *Service) chatWithModels(ctx context.Context, models []string, messages 
 		answer, err := s.provider.Chat(ctx, attempt, messages)
 		elapsed := time.Since(attemptStarted)
 		if err == nil {
-			log.Printf("[AI][debug] event=ai.model.response provider=%q model=%q duration=%s answer=%q", attempt.Provider, model, elapsed, answer)
+			log.Printf("[AI][debug] event=ai.model.response provider=%q model=%q duration=%s answer_chars=%d", attempt.Provider, model, elapsed, len([]rune(answer)))
 			log.Printf("[AI][info] event=ai.request.completed provider=%q model=%q duration=%s total_duration=%s", attempt.Provider, model, elapsed, time.Since(started))
 			return answer, model, nil
 		}
@@ -129,6 +144,14 @@ func (s *Service) chatWithModels(ctx context.Context, models []string, messages 
 	}
 	log.Printf("[AI][error] event=ai.request.failed provider=%q duration=%s error=%q", s.config.Provider, time.Since(started), lastErr)
 	return "", "", lastErr
+}
+
+func messageContentLength(messages []Message) int {
+	total := 0
+	for _, message := range messages {
+		total += len([]rune(message.Content))
+	}
+	return total
 }
 
 func safeProxyURL(raw string) string {
@@ -259,7 +282,7 @@ func (p *OpenAICompatibleProvider) chatCompletion(ctx context.Context, cfg Confi
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
 	requestStarted := time.Now()
-	log.Printf("[AI][debug] event=ai.http.request method=%s url=%q model=%q max_tokens=%d timeout=%s proxy=%q body=%s", req.Method, req.URL.String(), cfg.Model, maxTokens, cfg.EffectiveTimeout(), safeProxyURL(cfg.Proxy), string(payload))
+	log.Printf("[AI][debug] event=ai.http.request method=%s url=%q model=%q max_tokens=%d timeout=%s proxy=%q payload_bytes=%d", req.Method, req.URL.String(), cfg.Model, maxTokens, cfg.EffectiveTimeout(), safeProxyURL(cfg.Proxy), len(payload))
 
 	client, clientErr := configuredHTTPClient(cfg, p.client)
 	if clientErr != nil {
@@ -279,7 +302,7 @@ func (p *OpenAICompatibleProvider) chatCompletion(ctx context.Context, cfg Confi
 		log.Printf("[AI][error] event=ai.http.response_read_failed status=%d error=%q", resp.StatusCode, err.Error())
 		return "", "", false, fmt.Errorf("read provider response: %w", err)
 	}
-	log.Printf("[AI][debug] event=ai.http.response status=%d duration=%s headers=%v body=%s", resp.StatusCode, time.Since(requestStarted), resp.Header, string(body))
+	log.Printf("[AI][debug] event=ai.http.response status=%d duration=%s response_bytes=%d", resp.StatusCode, time.Since(requestStarted), len(body))
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		var providerErr chatCompletionsResponse
 		if json.Unmarshal(body, &providerErr) == nil && providerErr.Error != nil && strings.TrimSpace(providerErr.Error.Message) != "" {
@@ -289,7 +312,7 @@ func (p *OpenAICompatibleProvider) chatCompletion(ctx context.Context, cfg Confi
 	}
 	var result chatCompletionsResponse
 	if err := json.Unmarshal(body, &result); err != nil {
-		log.Printf("[AI][error] event=ai.http.decode_failed error=%q body=%s", err.Error(), string(body))
+		log.Printf("[AI][error] event=ai.http.decode_failed error=%q response_bytes=%d", err.Error(), len(body))
 		return "", "", false, fmt.Errorf("decode provider response: %w", err)
 	}
 	if len(result.Choices) == 0 {

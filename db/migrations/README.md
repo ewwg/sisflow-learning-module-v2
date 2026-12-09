@@ -31,4 +31,8 @@ The Authority Process Pinning migration adds nullable Organization/Policy graph-
 `20261206_11_governance_execution_cycles.sql` extends the append-only dispatch event contract for explicit execution restarts. Returning an assignment or resolving a blocker/clarification allocates a fresh `execution_id` and resets dispatch attempts; older Runtime sessions are treated as superseded and cannot submit a result for the new cycle.
 
 `20261206_13_governance_user_initiated_execution.sql` adds the explicit user-start gate. Newly created and not-yet-started assignments remain `awaiting_user`; the Dispatch worker claims only assignments with `started_at` set. A return or blocker/clarification resolution resets acknowledgement and start, requiring the participant to acknowledge and start the new execution cycle explicitly. Stop the old Dispatch worker before applying this migration. Legacy sessions already in `execution_started` are preserved and remain resumable.
-8. `20261208_02_ai_trigger_rules.sql` — configurable Event → Trigger → Action → AI Role relation and the first repeated-exercise-failure rule.
+18. `20261208_02_ai_trigger_rules.sql` — configurable Event → Trigger → Action → AI Role relation and the first repeated-exercise-failure rule.
+
+19. `20261209_01_ai_conversation_history_fts.sql`
+
+`20261209_01_ai_conversation_history_fts.sql` adds the Russian GIN full-text index used by shared conversation-history retrieval when embeddings are unavailable or lexical matches complement vector matches. It does not duplicate or modify conversation content. Apply after the existing AI conversation schema migrations.

@@ -49,3 +49,8 @@
 .ai-chat__rating button{width:26px;height:26px;border:1px solid var(--line);border-radius:7px;background:#fff;color:var(--ink);cursor:pointer}
 .ai-chat__rating button.is-selected{border-color:var(--accent-dark);background:var(--accent-dark);color:#fff}
 .ai-chat__feedback-submit input{flex:1;min-width:180px;padding:8px 10px;border:1px solid var(--line);border-radius:8px;font:inherit;font-size:11px}
+
+.ai-chat__header-actions{display:flex;flex-direction:column;align-items:flex-end;gap:8px}
+.ai-chat__history-empty{align-self:center;color:var(--sub-2);font-size:12px;padding:7px 3px}
+.ai-chat__new:disabled{opacity:.45;cursor:not-allowed}
+@media (max-width:680px){.ai-chat__header-actions{width:100%;align-items:flex-start}}

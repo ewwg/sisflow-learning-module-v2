@@ -1,6 +1,7 @@
 package ai
 
 import (
+	"encoding/json"
 	"testing"
 	"time"
 )
@@ -49,5 +50,15 @@ func TestConfigReadinessDistinguishesDisabledAndMisconfigured(t *testing.T) {
 				t.Fatalf("Readiness() = (%q, %q), want (%q, %q)", status, reason, tt.status, tt.reason)
 			}
 		})
+	}
+}
+
+func TestConfigLoadsSeparateEmbeddingModel(t *testing.T) {
+	var cfg Config
+	if err := json.Unmarshal([]byte(`{"provider":"openrouter","base_url":"https://openrouter.ai/api/v1","models":["nvidia/nemotron-3.5-super-vl:free"],"embedding_model":"openai/text-embedding-3-small"}`), &cfg); err != nil {
+		t.Fatal(err)
+	}
+	if cfg.EmbeddingModel != "openai/text-embedding-3-small" {
+		t.Fatalf("embedding model = %q", cfg.EmbeddingModel)
 	}
 }

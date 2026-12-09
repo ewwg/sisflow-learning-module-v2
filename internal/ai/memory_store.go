@@ -55,7 +55,7 @@ func (s *MemoryStore) Save(ctx context.Context, userID, kind, content, conversat
 	if err != nil {
 		return Memory{}, fmt.Errorf("save AI memory: %w", err)
 	}
-	if len(embedding) == 1536 {
+	if len(embedding) == 1536 && strings.TrimSpace(embeddingModel) != "" {
 		vec := vectorLiteral(embedding)
 		_, err = tx.ExecContext(ctx, `INSERT INTO public.ai_memory_embeddings(memory_id,embedding,embedding_model) VALUES($1::uuid,$2::vector,$3)
  ON CONFLICT(memory_id) DO UPDATE SET embedding=EXCLUDED.embedding,embedding_model=EXCLUDED.embedding_model,created_at=now()`, id, vec, embeddingModel)
@@ -70,6 +70,11 @@ func (s *MemoryStore) Save(ctx context.Context, userID, kind, content, conversat
 }
 
 func (s *MemoryStore) Search(ctx context.Context, userID, query string, embedding []float64, limit int) ([]Memory, string, error) {
+	// Legacy callers do not identify their vector space, so use lexical search.
+	return s.SearchWithModel(ctx, userID, query, nil, "", limit)
+}
+
+func (s *MemoryStore) SearchWithModel(ctx context.Context, userID, query string, embedding []float64, embeddingModel string, limit int) ([]Memory, string, error) {
 	if s == nil || s.DB == nil {
 		return nil, "", errors.New("memory store database is unavailable")
 	}
@@ -92,14 +97,16 @@ func (s *MemoryStore) Search(ctx context.Context, userID, query string, embeddin
 
 	var vectorResults []Memory
 	var vectorErr error
-	if len(embedding) == 1536 {
+	vectorSearchEnabled := len(embedding) == 1536 && strings.TrimSpace(embeddingModel) != ""
+	if vectorSearchEnabled {
 		rows, err := s.DB.QueryContext(ctx, `
 SELECT m.id::text,m.memory_type,m.content,m.importance,m.confidence,m.created_at::text
 FROM public.ai_memories m
 JOIN public.ai_memory_embeddings e ON e.memory_id=m.id
 WHERE m.user_id=$1 AND m.status='active' AND (m.expires_at IS NULL OR m.expires_at>now())
-ORDER BY e.embedding <=> $2::vector
-LIMIT $3`, userID, vectorLiteral(embedding), limit)
+  AND e.embedding_model=$2
+ORDER BY e.embedding <=> $3::vector
+LIMIT $4`, userID, strings.TrimSpace(embeddingModel), vectorLiteral(embedding), limit)
 		if err != nil {
 			vectorErr = err
 		} else {
@@ -132,7 +139,7 @@ LIMIT $3`, userID, vectorLiteral(embedding), limit)
 		return merged, "hybrid_russian_fts_pgvector", nil
 	case len(vectorResults) > 0:
 		return merged, "pgvector", nil
-	case len(ftsResults) > 0 && len(embedding) == 1536:
+	case len(ftsResults) > 0 && vectorSearchEnabled:
 		return merged, "hybrid_fallback_russian_or", nil
 	default:
 		return merged, "full_text_russian_or", nil

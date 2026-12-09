@@ -1,6 +1,10 @@
 package httpapi
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/sisflow/learning-module/internal/ai"
+)
 
 func TestExplicitMemoryRequest(t *testing.T) {
 	tests := []struct {
@@ -21,10 +25,14 @@ func TestExplicitMemoryRequest(t *testing.T) {
 }
 
 func TestRoleInstructionHasDistinctProfiles(t *testing.T) {
-	roles := []string{"curator", "trainer", "psychologist", "owner"}
+	roles := []ai.Role{ai.RoleCurator, ai.RoleTrainer, ai.RolePsychologist, ai.RoleOwner}
+	store := ai.NewPromptStore("")
 	seen := map[string]bool{}
 	for _, role := range roles {
-		instruction := roleInstruction(role)
+		instruction, err := store.Role(role)
+		if err != nil {
+			t.Fatalf("load instruction for role %s: %v", role, err)
+		}
 		if instruction == "" || seen[instruction] {
 			t.Fatalf("missing or duplicate instruction for role %s", role)
 		}

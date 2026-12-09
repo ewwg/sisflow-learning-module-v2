@@ -213,10 +213,6 @@ func (h *GovernanceHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
-		if h.DB == nil {
-			writeGovernanceError(w, http.StatusServiceUnavailable, "governance database is not configured")
-			return
-		}
 		path := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/v1/governance/assignments/"), "/")
 		id := strings.TrimSuffix(path, "/acknowledge")
 		id = strings.Trim(id, "/")
@@ -227,6 +223,10 @@ func (h *GovernanceHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		var input struct{}
 		if err := decodeGovernanceBody(w, r, &input); err != nil {
 			writeGovernanceError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		if h.DB == nil {
+			writeGovernanceError(w, http.StatusServiceUnavailable, "governance database is not configured")
 			return
 		}
 		actor := strings.TrimSpace(h.ParticipantID)
