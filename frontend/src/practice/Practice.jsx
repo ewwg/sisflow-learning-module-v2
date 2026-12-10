@@ -7,6 +7,12 @@ import { useProfile } from "../lib/useProfile";
 import ErrorBoundary from "../appshell/ErrorBoundary";
 import "./practice.css";
 
+const LEVELS = {
+  1: { label: "Лёгкий", color: "#3f7350" },
+  2: { label: "Средний", color: "#9a6410" },
+  3: { label: "Сложный", color: "#a04545" },
+};
+
 // Наши новые (F1-F6)
 import PhotoSingleChoice from "../exercices/photo/PhotoSingleChoice";
 import PhotoFillBlank from "../exercices/photo/PhotoFillBlank";
@@ -279,15 +285,17 @@ export default function Practice() {
           }}>
 <div style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 8 }}>
   <span className="practice__card-pill">{ex.tag}</span>
-  {/* Бейдж сложности */}
-  <span style={{ fontSize: 11, fontWeight: 600, color: ex.level === 3 ? "#a85c5c" : (ex.level === 2 ? "#c98a2d" : "#4e7a5a") }}>
-    {ex.level === 1 ? "🟢 Легкий" : (ex.level === 2 ? "🟡 Средний" : "🔴 Сложный")}
-  </span>
+  {/* Бейдж сложности: показываем только когда уровень задан (1–3) */}
+  {LEVELS[ex.level] && (
+    <span className="practice__card-level" style={{ color: LEVELS[ex.level].color }}>
+      <span aria-hidden="true" style={{ background: LEVELS[ex.level].color }} className="practice__card-level-dot" />
+      {LEVELS[ex.level].label}
+    </span>
+  )}
 </div>
 <h3 className="practice__card-title">{ex.titleRu}</h3>
             <p className="practice__card-sub">{ex.description}</p>
             <div className="practice__card-foot">
-              <span className="practice__card-meta">{ex.title}</span>
               <span className="practice__card-cta">Выбрать →</span>
             </div>
           </button>

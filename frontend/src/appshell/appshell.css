@@ -10,7 +10,7 @@
     --ink: #3d2f2a;
     --ink-2: #4a3b36;
     --sub: #7a6a63;
-    --sub-2: #a38a82;
+    --sub-2: #806c66; /* контраст ≥ 4.5:1 на белом (было #a38a82, 3.2:1) */
 
     /* Акцент */
     --accent: #c27d6e;
@@ -632,3 +632,34 @@ body {
   display: flex;
   flex-direction: column;
 }
+
+/* ─── Группы бокового меню ──────────────────────────── */
+.app__nav-group { display: flex; flex-direction: column; gap: 6px; margin-top: 14px; }
+.app__nav-group .app__nav { flex: none; }
+.app__nav-group-label,
+.app__nav-group-toggle {
+    padding: 0 16px;
+    color: var(--sub);
+    font-family: inherit;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+}
+.app__nav-group-toggle {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    width: 100%;
+    padding-top: 4px;
+    padding-bottom: 4px;
+    border: 0;
+    border-radius: 10px;
+    background: none;
+    cursor: pointer;
+}
+.app__nav-group-toggle:hover { color: var(--ink); }
+.app__nav-group-toggle:focus-visible,
+.app__nav-item:focus-visible,
+.app__icon-btn:focus-visible { outline: 2px solid var(--accent-dark); outline-offset: 2px; }
+.app__nav-group-chevron { font-size: 12px; }

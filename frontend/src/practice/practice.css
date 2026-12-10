@@ -180,7 +180,7 @@
 .practice__card-foot {
     display: flex;
     align-items: center;
-    justify-content: space-between;
+    justify-content: flex-end;
     gap: 12px;
     margin-top: 8px;
     padding-top: 14px;
@@ -318,3 +318,5 @@
     .practice-stage__title { white-space: normal; font-size: 20px; }
     .practice-stage__body { padding: 20px; border-radius: 20px; }
 }
+.practice__card-level { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; }
+.practice__card-level-dot { width: 8px; height: 8px; border-radius: 50%; }

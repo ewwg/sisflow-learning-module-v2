@@ -1,9 +1,13 @@
 import React, { useEffect, useRef, useState } from "react";
+import { useSearchParams } from "react-router-dom";
+import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
 import { apiFetch } from "../lib/api";
 import "./ai-chat.css";
 
 const ROLE_PROFILES = {
     curator: {
+        tabLabel: "Куратор",
         title: "AI-куратор",
         assistantLabel: "AI-куратор",
         subtitle: "Диалог с AI-куратором SisFlow через внутренний AI Gateway.",
@@ -15,6 +19,7 @@ const ROLE_PROFILES = {
         },
     },
     trainer: {
+        tabLabel: "Тренер",
         title: "Тренер SisFlow",
         assistantLabel: "Тренер",
         subtitle: "Персональное обучение: объяснения, разбор ошибок, практика и продолжение занятий с учётом учебного контекста.",
@@ -26,6 +31,8 @@ const ROLE_PROFILES = {
         },
     },
     psychologist: {
+        tabLabel: "Психолог",
+        notice: "Это не замена специалисту. Если вам тяжело или вы в опасности, позвоните по номеру 112 или обратитесь к близкому человеку.",
         title: "Психолог SisFlow",
         assistantLabel: "Психолог",
         subtitle: "Поддерживающий диалог и рефлексия с учётом доступного контекста SisFlow.",
@@ -37,25 +44,62 @@ const ROLE_PROFILES = {
         },
     },
     owner: {
-        title: "Хозяин SisFlow",
-        assistantLabel: "Хозяин",
+        tabLabel: "Владелец",
+        title: "Владелец SisFlow",
+        assistantLabel: "Владелец",
         subtitle: "Диалог владельца с SisFlow: архитектура, состояние системы и доступные возможности платформы.",
-        inputLabel: "Сообщение Хозяину",
+        inputLabel: "Сообщение в роли владельца",
         placeholder: "Что хотите обсудить в SisFlow?",
         welcome: {
             role: "assistant",
-            content: "Здравствуйте. Я — Хозяин SisFlow. Могу обсуждать устройство платформы, состояние проекта и доступные системные возможности. Я не буду утверждать, что выполнил действие, пока оно действительно не выполнено.",
+            content: "Здравствуйте. Это роль владельца SisFlow. Могу обсуждать устройство платформы, состояние проекта и доступные системные возможности. Я не буду утверждать, что выполнил действие, пока оно действительно не выполнено.",
         },
     },
 };
 
-export default function AIChatScreen({ fixedRole = "curator" }) {
-    const role = Object.prototype.hasOwnProperty.call(ROLE_PROFILES, fixedRole) ? fixedRole : "curator";
+const ROLE_IDS = Object.keys(ROLE_PROFILES);
+const LAST_ROLE_KEY = "sisflow.ai.last_role";
+// Keep the legacy curator key; give each additional role an independent conversation pointer.
+const conversationKey = (role) => (role === "curator" ? "sisflow.ai.conversation_id" : `sisflow.ai.conversation_id.${role}`);
+
+function readStorage(key) {
+    try { return window.localStorage.getItem(key) || ""; } catch { return ""; }
+}
+function writeStorage(key, value) {
+    try { window.localStorage.setItem(key, value); } catch { /* storage is optional */ }
+}
+function removeStorage(key) {
+    try { window.localStorage.removeItem(key); } catch { /* storage is optional */ }
+}
+
+function MarkdownLink({ href, children }) {
+    return <a href={href} target="_blank" rel="noopener noreferrer">{children}</a>;
+}
+
+// One chat surface for every AI role. The role comes from ?role=, falls back to
+// the last used role and finally to the curator. Each role keeps its own thread;
+// ChatPanel is keyed by role so switching roles resets the view cleanly.
+export default function AIChatScreen() {
+    const [params, setParams] = useSearchParams();
+    const requested = params.get("role");
+    const stored = readStorage(LAST_ROLE_KEY);
+    const role = ROLE_IDS.includes(requested) ? requested : ROLE_IDS.includes(stored) ? stored : "curator";
+
+    useEffect(() => { writeStorage(LAST_ROLE_KEY, role); }, [role]);
+
+    function selectRole(next) {
+        if (next === role || !ROLE_IDS.includes(next)) return;
+        setParams({ role: next }, { replace: true });
+    }
+
+    return <ChatPanel key={role} role={role} onSelectRole={selectRole} />;
+}
+
+function ChatPanel({ role, onSelectRole }) {
     const profile = ROLE_PROFILES[role];
-    // Keep the legacy curator key; give each additional role an independent conversation pointer.
-    const storageKey = role === "curator" ? "sisflow.ai.conversation_id" : `sisflow.ai.conversation_id.${role}`;
+    const storageKey = conversationKey(role);
     const [messages, setMessages] = useState([profile.welcome]);
-    const [conversationId, setConversationId] = useState(() => window.localStorage.getItem(storageKey) || "");
+    const [conversationId, setConversationId] = useState(() => readStorage(storageKey));
     const [conversations, setConversations] = useState([]);
     const [draft, setDraft] = useState("");
     const [status, setStatus] = useState({ loading: true, enabled: false, provider: "", model: "" });
@@ -65,7 +109,8 @@ export default function AIChatScreen({ fixedRole = "curator" }) {
     const [feedbackRatings, setFeedbackRatings] = useState({});
     const [feedbackComments, setFeedbackComments] = useState({});
     const [interventionBusy, setInterventionBusy] = useState("");
-    const endRef = useRef(null);
+    const [interventionsOpen, setInterventionsOpen] = useState(false);
+    const listRef = useRef(null);
     const inputRef = useRef(null);
 
     useEffect(() => {
@@ -81,10 +126,10 @@ export default function AIChatScreen({ fixedRole = "curator" }) {
                 if (!active) return;
                 const items = (history.conversations || []).filter((item) => item.role === role);
                 setConversations(items);
-                const savedID = window.localStorage.getItem(storageKey) || "";
+                const savedID = readStorage(storageKey);
                 const selected = items.find((item) => item.id === savedID) || items[0] || null;
                 if (!selected) {
-                    window.localStorage.removeItem(storageKey);
+                    removeStorage(storageKey);
                     setConversationId("");
                     setMessages([profile.welcome]);
                     return;
@@ -94,12 +139,12 @@ export default function AIChatScreen({ fixedRole = "curator" }) {
                     if (!active) return;
                     if (data.conversation?.role !== role) throw new Error("Роль диалога не совпадает с текущим экраном.");
                     setConversationId(selected.id);
-                    window.localStorage.setItem(storageKey, selected.id);
+                    writeStorage(storageKey, selected.id);
                     setMessages(data.messages?.length ? data.messages : [profile.welcome]);
                 } catch {
                     if (!active) return;
                     setConversationId("");
-                    window.localStorage.removeItem(storageKey);
+                    removeStorage(storageKey);
                     setMessages([profile.welcome]);
                 }
             })
@@ -108,12 +153,13 @@ export default function AIChatScreen({ fixedRole = "curator" }) {
     }, [role, storageKey, profile.welcome]);
 
     useEffect(() => {
-        endRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+        const list = listRef.current;
+        if (list) list.scrollTo({ top: list.scrollHeight, behavior: "smooth" });
     }, [messages, sending]);
 
     function startNewConversation() {
         if (sending) return;
-        window.localStorage.removeItem(storageKey);
+        removeStorage(storageKey);
         setConversationId("");
         setMessages([profile.welcome]);
         setDraft("");
@@ -129,7 +175,7 @@ export default function AIChatScreen({ fixedRole = "curator" }) {
                 throw new Error("Этот диалог принадлежит другой роли.");
             }
             setConversationId(id);
-            window.localStorage.setItem(storageKey, id);
+            writeStorage(storageKey, id);
             setMessages(data.messages?.length ? data.messages : [profile.welcome]);
         } catch (requestError) {
             setError(requestError.message || "Не удалось открыть диалог.");
@@ -159,7 +205,7 @@ export default function AIChatScreen({ fixedRole = "curator" }) {
             });
             const nextConversationID = result.conversation_id || conversationId;
             setConversationId(nextConversationID);
-            if (nextConversationID) window.localStorage.setItem(storageKey, nextConversationID);
+            if (nextConversationID) writeStorage(storageKey, nextConversationID);
             setMessages((current) => [...current, { role: "assistant", content: result.message }]);
             void refreshConversations();
             void refreshInterventions();
@@ -167,7 +213,7 @@ export default function AIChatScreen({ fixedRole = "curator" }) {
             const failedConversationId = requestError.body?.conversation_id;
             if (failedConversationId) {
                 setConversationId(failedConversationId);
-                window.localStorage.setItem(storageKey, failedConversationId);
+                writeStorage(storageKey, failedConversationId);
             }
             setError(requestError.message || "Не удалось получить ответ от ИИ.");
         } finally {
@@ -224,22 +270,40 @@ export default function AIChatScreen({ fixedRole = "curator" }) {
         }
     }
 
+    const roleInterventions = interventions.filter((item) => !item.role || item.role === role);
+    const pendingCount = roleInterventions.filter((item) => item.status === "pending").length;
+    const connectionLabel = status.loading ? "Проверка…" : status.enabled ? "ИИ подключён" : "ИИ не настроен";
+    const connectionTitle = status.enabled ? [status.provider, status.model].filter(Boolean).join(" · ") : "";
+
     return (
         <section className="ai-chat" data-ai-role={role}>
-            <header className="ai-chat__header">
-                <div>
-                    <p className="ai-chat__eyebrow">SISFLOW · AI</p>
-                    <h1>{profile.title}</h1>
-                    <p className="ai-chat__subtitle">{profile.subtitle}</p>
+            <h1 className="ai-chat__sr">AI-чат SisFlow: {profile.title}</h1>
+            <header className="ai-chat__top">
+                <div className="ai-chat__roles" role="group" aria-label="Роль AI">
+                    {ROLE_IDS.map((id) => (
+                        <button
+                            type="button"
+                            key={id}
+                            className={`ai-chat__role-tab${id === role ? " is-active" : ""}`}
+                            aria-pressed={id === role}
+                            disabled={sending && id !== role}
+                            onClick={() => onSelectRole(id)}
+                        >
+                            {ROLE_PROFILES[id].tabLabel}
+                        </button>
+                    ))}
                 </div>
-                <div className="ai-chat__header-actions">
+                <div className="ai-chat__top-actions">
+                    <span className={`ai-chat__connection ${status.enabled ? "is-online" : "is-offline"}`} title={connectionTitle}>
+                        <span aria-hidden="true" />
+                        {connectionLabel}
+                    </span>
                     <button type="button" className="ai-chat__new" onClick={startNewConversation} disabled={sending}>Новый диалог</button>
-                    <div className={`ai-chat__connection ${status.enabled ? "is-online" : "is-offline"}`}>
-                        <span />
-                        {status.loading ? "Проверка подключения" : status.enabled ? `${status.provider} · ${status.model}` : "ИИ не настроен"}
-                    </div>
                 </div>
             </header>
+
+            <p className="ai-chat__subtitle">{profile.subtitle}</p>
+            {profile.notice && <p className="ai-chat__notice" role="note">{profile.notice}</p>}
 
             {!status.loading && !status.enabled && (
                 <div className="ai-chat__setup" role="status">
@@ -248,51 +312,56 @@ export default function AIChatScreen({ fixedRole = "curator" }) {
                 </div>
             )}
 
-            <nav className="ai-chat__history" aria-label={`История диалогов: ${profile.title}`}>
-                {conversations.slice(0, 12).map((item) => (
-                    <button type="button" key={item.id} className={item.id === conversationId ? "is-active" : ""} onClick={() => void openConversation(item.id)} disabled={sending}>
-                        {item.title || "Новый диалог"}
-                    </button>
-                ))}
-                {conversations.length === 0 && <span className="ai-chat__history-empty">Пока нет сохранённых диалогов</span>}
-            </nav>
+            {conversations.length > 0 && (
+                <nav className="ai-chat__history" aria-label={`История диалогов: ${profile.title}`}>
+                    {conversations.slice(0, 12).map((item) => (
+                        <button type="button" key={item.id} className={item.id === conversationId ? "is-active" : ""} onClick={() => void openConversation(item.id)} disabled={sending}>
+                            {item.title || "Новый диалог"}
+                        </button>
+                    ))}
+                </nav>
+            )}
 
-            {interventions.length > 0 && <section className="ai-chat__interventions" aria-label="Предложения AI">
-                <div className="ai-chat__interventions-heading">
-                    <h2>Предложения AI</h2>
-                    <span>Решение остаётся за вами</span>
-                </div>
-                {interventions.slice(0, 6).map((item) => <article className="ai-chat__intervention" key={item.id}>
-                    <div className="ai-chat__intervention-top">
-                        <strong>{item.title}</strong>
-                        <span className={`ai-chat__intervention-status is-${item.status}`}>{({ pending: "Ожидает решения", accepted: "Принято", dismissed: "Отклонено", completed: "Завершено" })[item.status] || item.status}</span>
-                    </div>
-                    <p>{item.message}</p>
-                    {item.status === "pending" && <div className="ai-chat__intervention-actions">
-                        <button type="button" disabled={interventionBusy === item.id} onClick={() => updateIntervention(item.id, "accepted")}>Принять</button>
-                        <button type="button" className="is-secondary" disabled={interventionBusy === item.id} onClick={() => updateIntervention(item.id, "dismissed")}>Отклонить</button>
-                    </div>}
-                    {item.status === "accepted" && <div className="ai-chat__intervention-actions">
-                        <button type="button" disabled={interventionBusy === item.id} onClick={() => updateIntervention(item.id, "completed")}>Отметить выполненным</button>
-                    </div>}
-                    <div className="ai-chat__feedback">
-                        <span>Насколько это предложение было полезно?</span>
-                        <div className="ai-chat__rating" role="group" aria-label="Оценка полезности от 1 до 5">
-                            {[1, 2, 3, 4, 5].map((rating) => <button type="button" key={rating} className={feedbackRatings[item.id] === rating ? "is-selected" : ""} aria-pressed={feedbackRatings[item.id] === rating} onClick={() => setFeedbackRatings((current) => ({ ...current, [item.id]: rating }))}>{rating}</button>)}
+            {roleInterventions.length > 0 && <section className="ai-chat__interventions" aria-label="Предложения AI">
+                <button type="button" className="ai-chat__interventions-toggle" aria-expanded={interventionsOpen} onClick={() => setInterventionsOpen((open) => !open)}>
+                    <span>Предложения AI{pendingCount > 0 && <b className="ai-chat__badge">{pendingCount}</b>}</span>
+                    <span className="ai-chat__interventions-hint">{interventionsOpen ? "Свернуть" : "Решение остаётся за вами"}</span>
+                </button>
+                {interventionsOpen && <div className="ai-chat__interventions-body">
+                    {roleInterventions.slice(0, 6).map((item) => <article className="ai-chat__intervention" key={item.id}>
+                        <div className="ai-chat__intervention-top">
+                            <strong>{item.title}</strong>
+                            <span className={`ai-chat__intervention-status is-${item.status}`}>{({ pending: "Ожидает решения", accepted: "Принято", dismissed: "Отклонено", completed: "Завершено" })[item.status] || item.status}</span>
                         </div>
-                        <div className="ai-chat__feedback-submit">
-                            <input value={feedbackComments[item.id] || ""} maxLength={1000} placeholder="Комментарий (необязательно)" onChange={(event) => setFeedbackComments((current) => ({ ...current, [item.id]: event.target.value }))} />
-                            <button type="button" className="is-secondary" disabled={interventionBusy === item.id || (!feedbackRatings[item.id] && !(feedbackComments[item.id] || "").trim())} onClick={() => submitInterventionFeedback(item.id)}>Отправить отзыв</button>
+                        <p>{item.message}</p>
+                        {item.status === "pending" && <div className="ai-chat__intervention-actions">
+                            <button type="button" disabled={interventionBusy === item.id} onClick={() => updateIntervention(item.id, "accepted")}>Принять</button>
+                            <button type="button" className="is-secondary" disabled={interventionBusy === item.id} onClick={() => updateIntervention(item.id, "dismissed")}>Отклонить</button>
+                        </div>}
+                        {item.status === "accepted" && <div className="ai-chat__intervention-actions">
+                            <button type="button" disabled={interventionBusy === item.id} onClick={() => updateIntervention(item.id, "completed")}>Отметить выполненным</button>
+                        </div>}
+                        <div className="ai-chat__feedback">
+                            <span>Насколько это предложение было полезно?</span>
+                            <div className="ai-chat__rating" role="group" aria-label="Оценка полезности от 1 до 5">
+                                {[1, 2, 3, 4, 5].map((rating) => <button type="button" key={rating} className={feedbackRatings[item.id] === rating ? "is-selected" : ""} aria-pressed={feedbackRatings[item.id] === rating} onClick={() => setFeedbackRatings((current) => ({ ...current, [item.id]: rating }))}>{rating}</button>)}
+                            </div>
+                            <div className="ai-chat__feedback-submit">
+                                <input value={feedbackComments[item.id] || ""} maxLength={1000} placeholder="Комментарий (необязательно)" aria-label="Комментарий к предложению" onChange={(event) => setFeedbackComments((current) => ({ ...current, [item.id]: event.target.value }))} />
+                                <button type="button" className="is-secondary" disabled={interventionBusy === item.id || (!feedbackRatings[item.id] && !(feedbackComments[item.id] || "").trim())} onClick={() => submitInterventionFeedback(item.id)}>Отправить отзыв</button>
+                            </div>
                         </div>
-                    </div>
-                </article>)}
+                    </article>)}
+                </div>}
             </section>}
 
-            <div className="ai-chat__conversation" aria-live="polite">
+            <div className="ai-chat__conversation" ref={listRef} aria-live="polite">
                 {messages.map((message, index) => (
                     <article className={`ai-chat__message ai-chat__message--${message.role}`} key={`${index}-${message.role}`}>
                         <div className="ai-chat__message-label">{message.role === "assistant" ? profile.assistantLabel : "Вы"}</div>
-                        <div className="ai-chat__bubble">{message.content}</div>
+                        {message.role === "assistant"
+                            ? <div className="ai-chat__bubble ai-chat__md"><ReactMarkdown remarkPlugins={[remarkGfm]} components={{ a: MarkdownLink }}>{message.content}</ReactMarkdown></div>
+                            : <div className="ai-chat__bubble">{message.content}</div>}
                     </article>
                 ))}
                 {sending && (
@@ -301,7 +370,6 @@ export default function AIChatScreen({ fixedRole = "curator" }) {
                         <div className="ai-chat__bubble ai-chat__typing">Формирую ответ…</div>
                     </article>
                 )}
-                <div ref={endRef} />
             </div>
 
             {error && <div className="ai-chat__error" role="alert">{error}</div>}

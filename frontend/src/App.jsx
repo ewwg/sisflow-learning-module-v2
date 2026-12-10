@@ -56,10 +56,10 @@ function App() {
                         <Route path="/learning" element={<LearningListScreen />} />
                         <Route path="/assignments" element={<AssignmentsScreen />} />
                         <Route path="/calendar" element={<CalendarScreen />} />
-                        <Route path="/ai" element={<AIChatScreen key="curator" fixedRole="curator" />} />
-                        <Route path="/trainer" element={<AIChatScreen key="trainer" fixedRole="trainer" />} />
-                        <Route path="/psychologist" element={<AIChatScreen key="psychologist" fixedRole="psychologist" />} />
-                        <Route path="/owner" element={<AIChatScreen key="owner" fixedRole="owner" />} />
+                        <Route path="/ai" element={<AIChatScreen />} />
+                        <Route path="/trainer" element={<Navigate to="/ai?role=trainer" replace />} />
+                        <Route path="/psychologist" element={<Navigate to="/ai?role=psychologist" replace />} />
+                        <Route path="/owner" element={<Navigate to="/ai?role=owner" replace />} />
                         <Route path="/course-graph" element={<CourseTransitionGraph />} />
                         <Route path="/course-authoring" element={<CourseAuthoringScreen />} />
                         <Route path="/lessons" element={<LessonsScreen />} />
