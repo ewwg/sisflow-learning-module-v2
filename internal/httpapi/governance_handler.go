@@ -363,7 +363,7 @@ func (h *GovernanceHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			writeGovernanceError(w, http.StatusServiceUnavailable, "governance database is not configured")
 			return
 		}
-		participant := ""
+		participant := "sissy"
 		payload := map[string]any{}
 		if len(input.Result) > 0 {
 			payload["result"] = input.Result
