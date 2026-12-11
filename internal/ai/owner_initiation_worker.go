@@ -36,6 +36,7 @@ type OwnerInitiationWorker struct {
 	Memories      *MemoryStore
 	Notifications notifications.Service
 	Prompts       *PromptStore
+	Governance    *GovernanceRuntime
 	Interval      time.Duration
 	Cooldown      time.Duration
 }
@@ -84,16 +85,22 @@ func (w *OwnerInitiationWorker) RunRoleOnceWithContext(ctx context.Context, role
 	if err != nil {
 		return false, err
 	}
+
 	decisionPrompt := "Ты действуешь в роли " + roleContext.Title + " системы SisFlow.\n" + rolePrompt + `
 Самостоятельно оцени, есть ли сейчас конкретное основание начать разговор с пользователем.
 Учитывай только основания, относящиеся к твоей роли. Не инициируй разговор из-за самого факта запуска сервера или прошедшего времени.
 Верни только JSON: {"decision":"no_action"} либо {"decision":"initiate","reason":"...","topic":"..."}.
 Не выдумывай факты и не трактуй отсутствие данных как проблему.`
+	if role == RoleOwner {
+		if ownerDecisionPrompt, loadErr := prompts.Load("owner_initiation_decision.md"); loadErr == nil && strings.TrimSpace(ownerDecisionPrompt) != "" {
+			decisionPrompt = ownerDecisionPrompt + "\n\n" + rolePrompt
+		}
+	}
 	openingPrompt := "Ты действуешь в роли " + roleContext.Title + " системы SisFlow.\n" + rolePrompt + `
 Сформулируй естественное первое сообщение пользователю по указанным основанию и теме. Не упоминай внутренние процессы, модели или телеметрию.`
 
-	orchestrator := NewOrchestrator(w.Service, &DataAccess{DB: w.DB})
-	orchestrator.Memories = w.Memories
+	decisionOrchestrator := NewOrchestrator(w.Service, &DataAccess{DB: w.DB})
+	decisionOrchestrator.Memories = w.Memories
 	trigger := strings.TrimSpace(triggerContext)
 	if trigger == "" {
 		trigger = "Проверь, есть ли актуальное основание для инициативного контакта с пользователем. Если для оценки требуются сведения о пользователе, самостоятельно запроси их через общий инструмент search_user_context."
@@ -102,7 +109,7 @@ func (w *OwnerInitiationWorker) RunRoleOnceWithContext(ctx context.Context, role
 		{Role: "system", Content: decisionPrompt},
 		{Role: "user", Content: "Событие/основание для проверки инициативы:\n" + trigger},
 	}
-	decisionResult, err := orchestrator.ChatWithDecisionAndEmbeddingForRole(
+	decisionResult, err := decisionOrchestrator.ChatWithDecisionAndEmbeddingForRole(
 		ctx, ownerInitiationUserID, role, decisionMessages, Decision{}, nil, w.Service.EmbeddingModel(), "", 0,
 	)
 	if err != nil {
@@ -117,29 +124,13 @@ func (w *OwnerInitiationWorker) RunRoleOnceWithContext(ctx context.Context, role
 		return false, nil
 	}
 
-	openingMessages := []Message{
-		{Role: "system", Content: openingPrompt},
-		{Role: "user", Content: "Причина инициативы: " + decision.Reason + "\nТема: " + decision.Topic + "\nСобытие/основание: " + trigger},
-	}
-	openingResult, err := orchestrator.ChatWithDecisionAndEmbeddingForRole(
-		ctx, ownerInitiationUserID, role, openingMessages, Decision{}, nil, w.Service.EmbeddingModel(), "", 0,
-	)
-	if err != nil {
-		return false, fmt.Errorf("generate AI role opening message: %w", err)
-	}
-	opening := strings.TrimSpace(openingResult.Answer)
-	model := openingResult.Model
-	if opening == "" {
-		return false, errors.New("Owner generated an empty opening message")
-	}
-
-	// Claim the cooldown atomically after the model has made a positive
-	// decision and generated the opening message.
+	// Claim the role cooldown before any Governance side effect. A duplicate
+	// trigger must never create a second process while the first is running.
 	cooldown := w.Cooldown
 	if cooldown <= 0 {
 		cooldown = defaultOwnerInitiationCooldown
 	}
-	result, err := w.DB.ExecContext(ctx, `
+	claim, err := w.DB.ExecContext(ctx, `
 		INSERT INTO public.ai_role_initiation_state(user_id,role,last_initiated_at,last_reason)
 		VALUES($1,$2,now(),$3)
 		ON CONFLICT(user_id,role) DO UPDATE
@@ -149,27 +140,71 @@ func (w *OwnerInitiationWorker) RunRoleOnceWithContext(ctx context.Context, role
 	if err != nil {
 		return false, fmt.Errorf("claim AI role initiation cooldown: %w", err)
 	}
-	affected, err := result.RowsAffected()
+	affected, err := claim.RowsAffected()
 	if err != nil {
 		return false, err
 	}
 	if affected == 0 {
-		log.Printf("[AI][info] event=ai.role_initiation.suppressed reason=cooldown")
+		log.Printf("[AI][info] event=ai.role_initiation.suppressed reason=cooldown role=%q", role)
 		return false, nil
+	}
+	fail := func(err error) (bool, error) {
+		w.releaseCooldown(ctx, role)
+		return false, err
+	}
+
+	var openingResult OrchestrationResult
+	if role == RoleOwner {
+		if w.Governance == nil {
+			return fail(errors.New("Owner Governance runtime is not configured"))
+		}
+		workflowOrchestrator := NewOrchestrator(w.Service, &DataAccess{DB: w.DB})
+		workflowOrchestrator.Memories = w.Memories
+		workflowOrchestrator.Governance = w.Governance
+		workflowPrompt := "Ты — Owner SisFlow. Ты уже самостоятельно принял положительное решение начать инициативу. Теперь выполни ровно один запуск активного Governance Workflow через инструмент governance_execute. Используй operation=start_process и context.purpose=owner-governance-initiation-test. Не передавай actor_id, participant_id, role или workflow_id: сервер сам назначит actor=owner и выберет активный Workflow. Не вызывай Governance повторно. После успешного выполнения сформулируй короткое первое сообщение пользователю. Если инструмент вернёт ошибку, не утверждай, что процесс создан."
+		workflowMessages := []Message{
+			{Role: "system", Content: rolePrompt + "\n\n" + workflowPrompt},
+			{Role: "user", Content: "Основание инициативы Owner: " + decision.Reason + "\nТема: " + decision.Topic + "\nКонтекст события: " + trigger},
+		}
+		openingResult, err = workflowOrchestrator.ChatWithDecisionAndEmbeddingForRole(
+			ctx, ownerInitiationUserID, role, workflowMessages, Decision{}, nil, w.Service.EmbeddingModel(), "", 0,
+		)
+		if err != nil {
+			return fail(fmt.Errorf("execute Owner Governance workflow: %w", err))
+		}
+		if !containsString(openingResult.GovernanceOperations, "start_process") {
+			return fail(errors.New("Owner did not successfully execute governance_execute start_process"))
+		}
+	} else {
+		openingMessages := []Message{
+			{Role: "system", Content: openingPrompt},
+			{Role: "user", Content: "Причина инициативы: " + decision.Reason + "\nТема: " + decision.Topic + "\nСобытие/основание: " + trigger},
+		}
+		openingResult, err = decisionOrchestrator.ChatWithDecisionAndEmbeddingForRole(
+			ctx, ownerInitiationUserID, role, openingMessages, Decision{}, nil, w.Service.EmbeddingModel(), "", 0,
+		)
+		if err != nil {
+			return fail(fmt.Errorf("generate AI role opening message: %w", err))
+		}
+	}
+
+	opening := strings.TrimSpace(openingResult.Answer)
+	model := openingResult.Model
+	if opening == "" {
+		return fail(errors.New("AI role generated an empty opening message"))
 	}
 
 	conversation, err := w.Conversations.Create(ctx, ownerInitiationUserID, string(role))
 	if err != nil {
-		w.releaseCooldown(ctx, role)
-		return false, fmt.Errorf("create AI role conversation: %w", err)
+		return fail(fmt.Errorf("create AI role conversation: %w", err))
 	}
 	savedOpening, err := w.Conversations.Append(ctx, conversation.ID, "assistant", opening, map[string]any{
 		"source": "ai_role_autonomous_initiation", "role": string(role),
 		"reason": decision.Reason, "topic": decision.Topic, "model": model,
+		"governance_operations": openingResult.GovernanceOperations,
 	})
 	if err != nil {
-		w.releaseCooldown(ctx, role)
-		return false, fmt.Errorf("save AI role opening message: %w", err)
+		return fail(fmt.Errorf("save AI role opening message: %w", err))
 	}
 	if vector, embeddingModel, embedErr := w.Service.Embed(ctx, opening); embedErr == nil {
 		if indexErr := w.Conversations.IndexEmbedding(ctx, savedOpening.ID, vector, embeddingModel); indexErr != nil {
@@ -190,8 +225,15 @@ func (w *OwnerInitiationWorker) RunRoleOnceWithContext(ctx context.Context, role
 			log.Printf("[AI][warn] event=ai.role_initiation.notification_failed conversation_id=%q error=%q", conversation.ID, err)
 		}
 	}
-	log.Printf("[AI][info] event=ai.role_initiation.started role=%q conversation_id=%q topic=%q model=%q decision_tool_calls=%d decision_sources=%q opening_tool_calls=%d opening_sources=%q", role, conversation.ID, decision.Topic, model, decisionResult.ToolCalls, decisionResult.SourcesUsed, openingResult.ToolCalls, openingResult.SourcesUsed)
+	log.Printf("[AI][info] event=ai.role_initiation.started role=%q conversation_id=%q topic=%q model=%q decision_tool_calls=%d decision_sources=%q workflow_operations=%q opening_tool_calls=%d opening_sources=%q", role, conversation.ID, decision.Topic, model, decisionResult.ToolCalls, decisionResult.SourcesUsed, openingResult.GovernanceOperations, openingResult.ToolCalls, openingResult.SourcesUsed)
 	return true, nil
+}
+
+func containsString(values []string, target string) bool {
+	for _, value := range values {
+		if value == target { return true }
+	}
+	return false
 }
 
 func (w *OwnerInitiationWorker) releaseCooldown(ctx context.Context, role Role) {
