@@ -105,8 +105,13 @@ func (h *AIChatHandler) ownerInitiationTest(w http.ResponseWriter, r *http.Reque
 		writeAIError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
-	if h == nil || h.OwnerInitiation == nil {
-		writeAIError(w, http.StatusServiceUnavailable, "Owner Initiation is not configured")
+	if h == nil || h.OwnerInitiation == nil || h.OwnerInitiation.Governance == nil {
+		writeAIError(w, http.StatusServiceUnavailable, "Owner Initiation or Governance runtime is not configured")
+		return
+	}
+	workflowID := strings.TrimSpace(h.OwnerInitiation.Governance.Selection.Workflow.GraphID)
+	if workflowID == "" {
+		writeAIError(w, http.StatusServiceUnavailable, "No active Governance Workflow is configured")
 		return
 	}
 	ctx := r.Context()
@@ -119,7 +124,7 @@ func (h *AIChatHandler) ownerInitiationTest(w http.ResponseWriter, r *http.Reque
 	// This fixed, one-off test trigger cannot select an actor or a workflow.
 	// The worker invokes the AI as RoleOwner and Governance resolves actor=owner
 	// from that server-side role.
-	trigger := "Контролируемый тест по явному разрешению владельца SisFlow: самостоятельно оцени, достаточно ли оснований для одного запуска активного Governance Workflow management-assignment-lifecycle, чтобы проверить путь Owner → governance_execute → Policy v4. Если считаешь запуск обоснованным, выполни ровно один start_process с context.purpose=owner-governance-initiation-test. Если нет — выбери no_action. Не создавай повторные процессы."
+	trigger := fmt.Sprintf("Контролируемый тест по явному разрешению владельца SisFlow: самостоятельно оцени, достаточно ли оснований для одного запуска активного Governance Workflow %s, чтобы проверить путь Owner → governance_execute → Policy v4. Если считаешь запуск обоснованным, выполни ровно один start_process с context.purpose=owner-governance-initiation-test. Если нет — выбери no_action. Не создавай повторные процессы.", workflowID)
 	started, err := h.OwnerInitiation.RunOwnerGovernanceTest(ctx, trigger)
 	if err != nil {
 		log.Printf("[AI][error] event=ai.owner_initiation.test_failed error=%q", err)
@@ -129,7 +134,7 @@ func (h *AIChatHandler) ownerInitiationTest(w http.ResponseWriter, r *http.Reque
 	writeAIJSON(w, http.StatusOK, map[string]any{
 		"role": "owner",
 		"initiated": started,
-		"workflow_id": "management-assignment-lifecycle",
+		"workflow_id": workflowID,
 		"governance_operation": "start_process",
 	})
 }
