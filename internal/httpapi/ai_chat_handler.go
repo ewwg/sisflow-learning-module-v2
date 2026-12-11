@@ -36,6 +36,7 @@ type AIChatHandler struct {
 	DataAccess     ai.DataReader
 	Interventions  *ai.InterventionManager
 	Prompts        *ai.PromptStore
+	Governance     *ai.GovernanceRuntime
 }
 
 type aiChatRequest struct {
@@ -241,6 +242,7 @@ func (h *AIChatHandler) chat(w http.ResponseWriter, r *http.Request) {
 
 	orchestration := ai.NewOrchestrator(h.Service, h.DataAccess)
 	orchestration.Memories = h.Memories
+	orchestration.Governance = h.Governance
 	chatResult, err := orchestration.ChatWithDecisionAndEmbeddingForRole(ctx, userID, roleContext.ID, messages, decision, queryEmbedding, h.Service.EmbeddingModel(), conversationID, currentHistoryFloorID)
 	answer, usedModel := chatResult.Answer, chatResult.Model
 	if err != nil {
