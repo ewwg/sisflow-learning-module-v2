@@ -62,7 +62,7 @@ func (e *DecisionEngine) Decide(input DecisionInput) Decision {
 		decision.SafetyBoundaries = append(decision.SafetyBoundaries, "не ставить диагнозы", "не делать клинических выводов", "отделять слова пользователя от интерпретаций")
 	}
 	if input.Role.ID == RoleOwner {
-		decision.SafetyBoundaries = append(decision.SafetyBoundaries, "роль Owner имеет статус Superuser", "выполнять только реально подключённые действия", "запись и изменение данных пока не подключены")
+		decision.SafetyBoundaries = append(decision.SafetyBoundaries, "роль Owner имеет статус Superuser", "выполнять только реально подключённые действия", "любые изменения выполняются только через подключённые инструменты и проходят Governance Policy")
 	}
 	return decision
 }
