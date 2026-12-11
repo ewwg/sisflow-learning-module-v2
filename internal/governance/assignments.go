@@ -767,7 +767,36 @@ func (s *GraphStore) loadAuthorizedProcessTx(ctx context.Context, tx *sql.Tx, pr
 	if err != nil {
 		return p, org, policy, Principal{}, err
 	}
-	decision := (PolicyEngine{}).Evaluate(policy, principal, command, resource, attrs)
+	var decision PolicyDecision
+	recipientID := ""
+	if value, ok := attrs["assignee_id"].(string); ok {
+		recipientID = value
+	}
+	if value, ok := attrs["recipient_id"].(string); ok && recipientID == "" {
+		recipientID = value
+	}
+	if recipientID != "" {
+		var recipient *Participant
+		for i := range org.Participants {
+			if org.Participants[i].ID == recipientID {
+				recipient = &org.Participants[i]
+				break
+			}
+		}
+		if recipient == nil || recipient.Status != "active" {
+			return p, org, policy, principal, fmt.Errorf("recipient %q is not an active organization participant", recipientID)
+		}
+		roles := activeParticipantRoles(org, recipientID, resource)
+		if len(roles) == 0 {
+			return p, org, policy, principal, fmt.Errorf("recipient %q has no active role assignment", recipientID)
+		}
+		decision = (PolicyEngine{}).EvaluateForRecipient(policy, principal, command, resource, attrs, recipient.Kind, roles)
+	} else {
+		if command == "assignment.create" {
+			return p, org, policy, principal, fmt.Errorf("assignment.create requires a server-resolved recipient")
+		}
+		decision = (PolicyEngine{}).Evaluate(policy, principal, command, resource, attrs)
+	}
 	if !decision.Allowed {
 		return p, org, policy, principal, fmt.Errorf("%s denied: %s", command, decision.Reason)
 	}

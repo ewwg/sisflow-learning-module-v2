@@ -1,17 +1,18 @@
-// governance-bootstrap validates and publishes the three checked-in Governance
-// example graphs. It is an explicit operator command; the HTTP server never
-// invokes it during startup.
+// governance-bootstrap publishes only the three graph versions selected in
+// config.json. It is an explicit operator command; the HTTP server never runs it.
 package main
 
 import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"log"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	_ "github.com/lib/pq"
@@ -60,14 +61,43 @@ func main() {
 	ctx, cancel := context.WithTimeout(context.Background(), *timeout)
 	defer cancel()
 	store := governance.NewGraphStore(db)
-	items := []example{
-		{file: "organization.example.json", kind: governance.GraphOrganization},
-		{file: "workflow.example.json", kind: governance.GraphWorkflow},
-		{file: "workflow-v3.example.json", kind: governance.GraphWorkflow},
-		{file: "policy.example.json", kind: governance.GraphPolicy},
+	items := []struct {
+		kind governance.GraphType
+		ref  governance.GraphReference
+	}{
+		{governance.GraphOrganization, cfg.Governance.Organization},
+		{governance.GraphWorkflow, cfg.Governance.Workflow},
+		{governance.GraphPolicy, cfg.Governance.Policy},
 	}
 
-	for _, item := range items {
+	for _, selected := range items {
+		// Published database versions are immutable and authoritative. Do not
+		// compare them to an example file or attempt to rewrite them; resolve a
+		// local example only when the selected version still needs publishing.
+		_, existingStatus, existingErr := store.Get(ctx, selected.kind, selected.ref.GraphID, selected.ref.Version)
+		if existingErr == nil && existingStatus == "published" {
+			var drafts, published int
+			err = db.QueryRowContext(ctx, `
+				SELECT count(*) FILTER (WHERE event_type='graph_draft_created'),
+				       count(*) FILTER (WHERE event_type='graph_published')
+				FROM public.governance_graph_events
+				WHERE graph_type=$1 AND graph_id=$2 AND graph_version=$3`,
+				selected.kind, selected.ref.GraphID, selected.ref.Version,
+			).Scan(&drafts, &published)
+			if err != nil {
+				log.Fatalf("verify audit events for %s/%s v%d: %v", selected.kind, selected.ref.GraphID, selected.ref.Version, err)
+			}
+			fmt.Printf("%s: %s/%s v%d status=published result=already_published audit(draft=%d,published=%d)\n",
+				"database", selected.kind, selected.ref.GraphID, selected.ref.Version, drafts, published)
+			continue
+		}
+		if existingErr != nil && !errors.Is(existingErr, governance.ErrGraphNotFound) {
+			log.Fatalf("inspect configured %s graph %s v%d: %v", selected.kind, selected.ref.GraphID, selected.ref.Version, existingErr)
+		}
+		item, err := findSelectedExample(*examplesDir, selected.kind, selected.ref)
+		if err != nil {
+			log.Fatalf("resolve configured %s graph: %v", selected.kind, err)
+		}
 		path := filepath.Join(*examplesDir, item.file)
 		raw, err := os.ReadFile(path)
 		if err != nil {
@@ -119,5 +149,40 @@ func main() {
 		fmt.Printf("%s: %s/%s v%d status=%s result=%s audit(draft=%d,published=%d)\n",
 			item.file, item.kind, doc.ID, doc.Version, status, result, drafts, published)
 	}
-	fmt.Println("Governance example graph bootstrap completed successfully.")
+	fmt.Println("Configured Governance graph bootstrap completed successfully.")
+}
+
+// findSelectedExample resolves the configured immutable graph identity to one
+// checked-in example. Bootstrap publishes only the three selected graph
+// versions and does not attempt to rewrite unselected legacy examples.
+func findSelectedExample(dir string, kind governance.GraphType, ref governance.GraphReference) (example, error) {
+	if strings.TrimSpace(ref.GraphID) == "" || ref.Version < 1 {
+		return example{}, fmt.Errorf("invalid selected graph reference %q v%d", ref.GraphID, ref.Version)
+	}
+	files, err := filepath.Glob(filepath.Join(dir, "*.json"))
+	if err != nil {
+		return example{}, err
+	}
+	prefix := string(kind)
+	for _, path := range files {
+		base := filepath.Base(path)
+		if !strings.HasPrefix(base, prefix) {
+			continue
+		}
+		raw, readErr := os.ReadFile(path)
+		if readErr != nil {
+			return example{}, readErr
+		}
+		var identity struct {
+			ID      string `json:"graph_id"`
+			Version int    `json:"version"`
+		}
+		if json.Unmarshal(raw, &identity) != nil {
+			continue
+		}
+		if identity.ID == ref.GraphID && identity.Version == ref.Version {
+			return example{file: base, kind: kind}, nil
+		}
+	}
+	return example{}, fmt.Errorf("no checked-in example matches %s/%s v%d in %s", kind, ref.GraphID, ref.Version, dir)
 }

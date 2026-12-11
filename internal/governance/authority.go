@@ -84,3 +84,39 @@ func (e AuthorityEngine) Authorize(org OrganizationGraph, policy PolicyGraph, pa
 	decision := e.Policy.Evaluate(policy, principal, command, resource, attributes)
 	return AuthorityResult{Principal: principal, Decision: decision}
 }
+
+// AuthorizeForRecipient applies policy to a trusted actor and a recipient
+// resolved from the same Organization Graph version.
+func (e AuthorityEngine) AuthorizeForRecipient(org OrganizationGraph, policy PolicyGraph, participantID, recipientID, command, resource string, attributes map[string]any) AuthorityResult {
+	principal, err := e.ResolvePrincipal(org, participantID, resource)
+	if err != nil {
+		return AuthorityResult{Decision: PolicyDecision{Reason: "default deny: " + err.Error()}}
+	}
+	var recipient *Participant
+	for i := range org.Participants {
+		if org.Participants[i].ID == recipientID {
+			recipient = &org.Participants[i]
+			break
+		}
+	}
+	if recipient == nil || recipient.Status != "active" {
+		return AuthorityResult{Principal: principal, Decision: PolicyDecision{Reason: "default deny: recipient is missing or inactive"}}
+	}
+	roles := activeParticipantRoles(org, recipientID, resource)
+	if len(roles) == 0 {
+		return AuthorityResult{Principal: principal, Decision: PolicyDecision{Reason: "default deny: recipient has no active role"}}
+	}
+	decision := e.Policy.EvaluateForRecipient(policy, principal, command, resource, attributes, recipient.Kind, roles)
+	return AuthorityResult{Principal: principal, Decision: decision}
+}
+
+func activeParticipantRoles(org OrganizationGraph, participantID, resource string) []string {
+	roles := make([]string, 0)
+	for _, assignment := range org.RoleAssignments {
+		if assignment.ParticipantID == participantID && assignment.Status == "active" && (assignment.Scope == "" || resourceMatches(assignment.Scope, resource)) {
+			roles = append(roles, assignment.RoleID)
+		}
+	}
+	sort.Strings(roles)
+	return roles
+}

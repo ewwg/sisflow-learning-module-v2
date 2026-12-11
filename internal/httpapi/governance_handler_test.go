@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/sisflow/learning-module/internal/governance"
@@ -120,5 +121,37 @@ func TestGovernanceAssignmentAcknowledgeRequiresDatabase(t *testing.T) {
 	(&GovernanceHandler{ParticipantID: "local-user"}).ServeHTTP(w, r)
 	if w.Code != http.StatusServiceUnavailable {
 		t.Fatalf("expected 503 without database, got %d: %s", w.Code, w.Body.String())
+	}
+}
+
+func TestGovernanceProcessStartCannotOverrideConfiguredGraphSelection(t *testing.T) {
+	selection := governance.GraphSelection{
+		Organization: governance.GraphReference{GraphID: "sisflow-organization", Version: 3},
+		Policy:       governance.GraphReference{GraphID: "sisflow-ai-governance-policy", Version: 3},
+		Workflow:     governance.GraphReference{GraphID: "management-assignment-lifecycle", Version: 3},
+	}
+	body := []byte(`{"policy_graph_id":"management-policy-example","policy_version":2}`)
+	r := httptest.NewRequest(http.MethodPost, "/api/v1/governance/processes", bytes.NewReader(body))
+	w := httptest.NewRecorder()
+	(&GovernanceHandler{GraphSelection: selection}).ServeHTTP(w, r)
+	if w.Code != http.StatusConflict {
+		t.Fatalf("expected configured graph selection to reject client override, got %d: %s", w.Code, w.Body.String())
+	}
+}
+
+func TestGovernanceProcessStartUsesConfiguredGraphSelection(t *testing.T) {
+	selection := governance.GraphSelection{
+		Organization: governance.GraphReference{GraphID: "sisflow-organization", Version: 3},
+		Policy:       governance.GraphReference{GraphID: "sisflow-ai-governance-policy", Version: 3},
+		Workflow:     governance.GraphReference{GraphID: "management-assignment-lifecycle", Version: 3},
+	}
+	r := httptest.NewRequest(http.MethodPost, "/api/v1/governance/processes", bytes.NewBufferString(`{"context":{"source":"test"}}`))
+	w := httptest.NewRecorder()
+	(&GovernanceHandler{GraphSelection: selection}).ServeHTTP(w, r)
+	if w.Code != http.StatusServiceUnavailable {
+		t.Fatalf("expected request to proceed to database check using config selection, got %d: %s", w.Code, w.Body.String())
+	}
+	if !strings.Contains(w.Body.String(), "database is not configured") {
+		t.Fatalf("unexpected response: %s", w.Body.String())
 	}
 }

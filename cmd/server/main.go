@@ -393,6 +393,13 @@ func main() {
 		if err := db.Ping(); err != nil {
 			log.Fatalf("ping db: %v", err)
 		}
+		if err := governance.NewGraphStore(db).ValidatePublished(context.Background(), cfg.Governance); err != nil {
+			log.Fatalf("validate configured Governance graph selection: %v", err)
+		}
+		log.Printf("Governance active graphs: organization=%s@v%d policy=%s@v%d workflow=%s@v%d",
+			cfg.Governance.Organization.GraphID, cfg.Governance.Organization.Version,
+			cfg.Governance.Policy.GraphID, cfg.Governance.Policy.Version,
+			cfg.Governance.Workflow.GraphID, cfg.Governance.Workflow.Version)
 
 		db.SetMaxOpenConns(20)
 		db.SetMaxIdleConns(10)
@@ -461,7 +468,7 @@ func main() {
 			}
 		}()
 	}
-	mux.Handle("/api/v1/governance/", &httpapi.GovernanceHandler{DB: db, ParticipantID: "local-user", AssigneeID: "sissy", Dispatch: governanceDispatch})
+	mux.Handle("/api/v1/governance/", &httpapi.GovernanceHandler{DB: db, ParticipantID: "local-user", AssigneeID: "sissy", Dispatch: governanceDispatch, GraphSelection: cfg.Governance})
 	aiService := ai.NewService(cfg.LLM, nil)
 	aiPrompts := ai.NewPromptStore(filepath.Join("data", "ai", "prompts"))
 	aiContextBuilder := &ai.ContextBuilder{DB: db}

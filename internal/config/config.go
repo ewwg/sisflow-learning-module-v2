@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/sisflow/learning-module/internal/ai"
+	"github.com/sisflow/learning-module/internal/governance"
 	learningruntime "github.com/sisflow/learning-module/learning/runtime"
 	"github.com/sisflow/learning-module/notifications"
 )
@@ -64,11 +65,12 @@ type Config struct {
 	ExercisesDir string `json:"exercises_dir"`
 	StaticDir    string `json:"static_dir"`
 
-	AdminDocs     AdminDocsConfig      `json:"admin_docs"`
-	Notifications notifications.Config `json:"notifications"`
-	AI            AISettings           `json:"ai"`
-	Logging       LoggingConfig        `json:"logging"`
-	LLM           ai.Config            `json:"llm"`
+	AdminDocs     AdminDocsConfig           `json:"admin_docs"`
+	Notifications notifications.Config      `json:"notifications"`
+	AI            AISettings                `json:"ai"`
+	Governance    governance.GraphSelection `json:"governance"`
+	Logging       LoggingConfig             `json:"logging"`
+	LLM           ai.Config                 `json:"llm"`
 
 	Registry learningruntime.Registry         `json:"-"`
 	Index    *learningruntime.CourseIndex     `json:"-"`
@@ -91,6 +93,11 @@ func Default() Config {
 		ExtractedDir:   "C:/Go/sisflow-learning-module-v2/EXTRACTED",
 		Logging:        LoggingConfig{Level: "info", File: "./data/sisflow.log"},
 		LLM:            ai.DefaultConfig(),
+		Governance: governance.GraphSelection{
+			Organization: governance.GraphReference{GraphID: "sisflow-organization", Version: 3},
+			Policy:       governance.GraphReference{GraphID: "sisflow-ai-governance-policy", Version: 3},
+			Workflow:     governance.GraphReference{GraphID: "management-assignment-lifecycle", Version: 3},
+		},
 	}
 }
 
@@ -206,6 +213,10 @@ func Load() (Config, error) {
 	cfg.LLM.Enabled = cfg.AI.Enabled
 	if cfg.LLM.APIKey == "" {
 		cfg.LLM.APIKey = strings.TrimSpace(os.Getenv("AI_API_KEY"))
+	}
+
+	if err := cfg.Governance.Validate(); err != nil {
+		return Config{}, fmt.Errorf("invalid Governance graph selection: %w", err)
 	}
 
 	// ─── Registry ─────────────────────────────────────

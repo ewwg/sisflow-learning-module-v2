@@ -123,6 +123,8 @@ type PolicyRule struct {
 	Resource    string            `json:"resource"` // exact ID or namespace wildcard, e.g. assignment.*
 	Effect      string            `json:"effect"`   // allow, deny
 	Priority    int               `json:"priority"`
+	TargetRole  string            `json:"target_role,omitempty"` // optional recipient role constraint
+	TargetKind  string            `json:"target_kind,omitempty"` // optional recipient participant kind constraint
 	Conditions  []PolicyCondition `json:"conditions,omitempty"`
 }
 
@@ -558,6 +560,12 @@ func validatePolicy(g PolicyGraph, commands *CommandRegistry) error {
 		}
 		if r.Effect != "allow" && r.Effect != "deny" {
 			return fmt.Errorf("rule %q: effect must be allow or deny", r.ID)
+		}
+		if r.TargetRole != "" && !validID(r.TargetRole) {
+			return fmt.Errorf("rule %q: invalid target_role", r.ID)
+		}
+		if r.TargetKind != "" && r.TargetKind != "human" && r.TargetKind != "agent" && r.TargetKind != "service" {
+			return fmt.Errorf("rule %q: target_kind must be human, agent or service", r.ID)
 		}
 		for _, c := range r.Conditions {
 			if !validPath(c.Path) {

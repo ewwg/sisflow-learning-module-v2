@@ -2,6 +2,7 @@ package governance
 
 import (
 	"encoding/json"
+	"os"
 	"strings"
 	"testing"
 )
@@ -215,5 +216,115 @@ func TestAuthorityEngineAppliesPolicyAcrossResolvedRoles(t *testing.T) {
 	denied := (AuthorityEngine{}).Authorize(org, policy, "ai", "assignment.create", "assignment.42", nil)
 	if denied.Decision.Allowed || !strings.Contains(denied.Decision.Reason, "default deny") {
 		t.Fatalf("unmatched command must be denied: %+v", denied)
+	}
+}
+
+func TestPolicyRecipientConstraintsAndV3AuthorityModel(t *testing.T) {
+	org := OrganizationGraph{
+		ContractVersion: 1, ID: "org-v3", Version: 3,
+		Participants: []Participant{
+			{ID: "owner", Kind: "agent", DisplayName: "Owner", Status: "active"},
+			{ID: "trainer", Kind: "agent", DisplayName: "Trainer", Status: "active"},
+			{ID: "curator", Kind: "agent", DisplayName: "Curator", Status: "active"},
+			{ID: "sissy", Kind: "human", DisplayName: "Сисси", Status: "active"},
+		},
+		Roles: []Role{
+			{ID: "owner", Name: "Owner", AuthorityLevel: 100, System: true},
+			{ID: "trainer", Name: "Trainer", AuthorityLevel: 60, System: true},
+			{ID: "curator", Name: "Curator", AuthorityLevel: 60, System: true},
+			{ID: "learner", Name: "Learner", AuthorityLevel: 10},
+		},
+		RoleAssignments: []RoleAssignment{
+			{ID: "owner-assignment", ParticipantID: "owner", RoleID: "owner", Status: "active"},
+			{ID: "trainer-assignment", ParticipantID: "trainer", RoleID: "trainer", Status: "active"},
+			{ID: "curator-assignment", ParticipantID: "curator", RoleID: "curator", Status: "active"},
+			{ID: "learner-assignment", ParticipantID: "sissy", RoleID: "learner", Status: "active"},
+		},
+	}
+	policy := PolicyGraph{ContractVersion: 1, ID: "policy-v3", Version: 3, Rules: []PolicyRule{
+		{ID: "owner-agent-target", SubjectRole: "owner", Command: "assignment.create", Resource: "assignment.*", Effect: "allow", Priority: 100, TargetKind: "agent"},
+		{ID: "owner-learner-target", SubjectRole: "owner", Command: "assignment.create", Resource: "assignment.*", Effect: "allow", Priority: 100, TargetRole: "learner"},
+		{ID: "owner-no-self", SubjectRole: "owner", Command: "assignment.create", Resource: "assignment.*", Effect: "deny", Priority: 200, TargetRole: "owner"},
+		{ID: "trainer-agent-target", SubjectRole: "trainer", Command: "assignment.create", Resource: "assignment.*", Effect: "allow", Priority: 100, TargetKind: "agent"},
+		{ID: "trainer-learner-target", SubjectRole: "trainer", Command: "assignment.create", Resource: "assignment.*", Effect: "allow", Priority: 100, TargetRole: "learner"},
+		{ID: "trainer-no-owner", SubjectRole: "trainer", Command: "assignment.create", Resource: "assignment.*", Effect: "deny", Priority: 200, TargetRole: "owner"},
+	}}
+	if err := validateOrganization(org); err != nil {
+		t.Fatalf("organization invalid: %v", err)
+	}
+	if err := validatePolicy(policy, DefaultCommands()); err != nil {
+		t.Fatalf("policy invalid: %v", err)
+	}
+	engine := AuthorityEngine{}
+	owner, err := engine.ResolvePrincipal(org, "owner", "assignment.123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if owner.Authority == "superuser" {
+		t.Fatal("v3 Owner must use explicit policy rules, not superuser bypass")
+	}
+	cases := []struct {
+		actor, recipient string
+		want             bool
+	}{
+		{"owner", "trainer", true}, {"owner", "sissy", true},
+		{"trainer", "curator", true}, {"trainer", "sissy", true},
+		{"trainer", "owner", false}, {"owner", "owner", false},
+	}
+	for _, tc := range cases {
+		result := engine.AuthorizeForRecipient(org, policy, tc.actor, tc.recipient, "assignment.create", "assignment.123", nil)
+		if result.Decision.Allowed != tc.want {
+			t.Errorf("%s -> %s: allowed=%v, want %v (%s)", tc.actor, tc.recipient, result.Decision.Allowed, tc.want, result.Decision.Reason)
+		}
+	}
+}
+
+func TestV3ExampleGraphsValidateAndAuthorizeRecipients(t *testing.T) {
+	orgBytes, err := os.ReadFile("../../governance/examples/v1/organization-v3.example.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	policyBytes, err := os.ReadFile("../../governance/examples/v1/policy-v3.example.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var org OrganizationGraph
+	var policy PolicyGraph
+	if err = json.Unmarshal(orgBytes, &org); err != nil {
+		t.Fatal(err)
+	}
+	if err = json.Unmarshal(policyBytes, &policy); err != nil {
+		t.Fatal(err)
+	}
+	if err = validateOrganization(org); err != nil {
+		t.Fatalf("Organization v3: %v", err)
+	}
+	if err = validatePolicy(policy, DefaultCommands()); err != nil {
+		t.Fatalf("Policy v3: %v", err)
+	}
+	for _, tc := range []struct {
+		actor, recipient, command string
+		allowed                   bool
+	}{
+		{"owner", "trainer", "assignment.create", true},
+		{"owner", "sissy", "assignment.create", true},
+		{"trainer", "curator", "assignment.create", true},
+		{"trainer", "sissy", "assignment.create", true},
+		{"trainer", "owner", "assignment.create", false},
+		{"owner", "owner", "assignment.create", false},
+		{"trainer", "owner", "governance.message.send", true},
+		{"sissy", "trainer", "assignment.create", false},
+	} {
+		result := (AuthorityEngine{}).AuthorizeForRecipient(org, policy, tc.actor, tc.recipient, tc.command, "assignment.*", nil)
+		if result.Decision.Allowed != tc.allowed {
+			t.Errorf("%s -> %s (%s): allowed=%v, want %v; %s", tc.actor, tc.recipient, tc.command, result.Decision.Allowed, tc.allowed, result.Decision.Reason)
+		}
+	}
+	owner, err := (AuthorityEngine{}).ResolvePrincipal(org, "owner", "assignment.123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if owner.Authority == "superuser" {
+		t.Fatal("v3 Owner must be authorized by explicit policy, not superuser bypass")
 	}
 }

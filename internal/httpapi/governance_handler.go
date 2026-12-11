@@ -14,12 +14,13 @@ import (
 const maxGovernanceRequestBytes = 256 << 10
 
 type GovernanceHandler struct {
-	Registry      *governance.Registry
-	Commands      *governance.CommandRegistry
-	DB            *sql.DB
-	ParticipantID string // server-resolved Governance actor (local-user); never read from request JSON
-	AssigneeID    string // server-resolved participant inbox identity (sissy); never read from request JSON
-	Dispatch      *governance.DispatchEngine
+	Registry       *governance.Registry
+	Commands       *governance.CommandRegistry
+	DB             *sql.DB
+	ParticipantID  string // server-resolved Governance actor (local-user); never read from request JSON
+	AssigneeID     string // server-resolved participant inbox identity (sissy); never read from request JSON
+	Dispatch       *governance.DispatchEngine
+	GraphSelection governance.GraphSelection // active graph versions loaded from server config
 }
 
 func (h *GovernanceHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -102,16 +103,32 @@ func (h *GovernanceHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		var input struct {
-			WorkflowID          string         `json:"workflow_id"`
-			WorkflowVersion     int            `json:"workflow_version"`
-			OrganizationID      string         `json:"organization_graph_id"`
-			OrganizationVersion int            `json:"organization_version"`
-			PolicyID            string         `json:"policy_graph_id"`
-			PolicyVersion       int            `json:"policy_version"`
+			// Legacy selector fields are accepted only when they repeat the
+			// server-configured values. Clients cannot choose active graph versions.
+			WorkflowID          string         `json:"workflow_id,omitempty"`
+			WorkflowVersion     int            `json:"workflow_version,omitempty"`
+			OrganizationID      string         `json:"organization_graph_id,omitempty"`
+			OrganizationVersion int            `json:"organization_version,omitempty"`
+			PolicyID            string         `json:"policy_graph_id,omitempty"`
+			PolicyVersion       int            `json:"policy_version,omitempty"`
 			Context             map[string]any `json:"context"`
 		}
 		if err := decodeGovernanceBody(w, r, &input); err != nil {
 			writeGovernanceError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		if err := h.GraphSelection.Validate(); err != nil {
+			writeGovernanceError(w, http.StatusServiceUnavailable, "active Governance graph selection is not configured: "+err.Error())
+			return
+		}
+		selection := h.GraphSelection
+		if (input.WorkflowID != "" && input.WorkflowID != selection.Workflow.GraphID) ||
+			(input.WorkflowVersion != 0 && input.WorkflowVersion != selection.Workflow.Version) ||
+			(input.OrganizationID != "" && input.OrganizationID != selection.Organization.GraphID) ||
+			(input.OrganizationVersion != 0 && input.OrganizationVersion != selection.Organization.Version) ||
+			(input.PolicyID != "" && input.PolicyID != selection.Policy.GraphID) ||
+			(input.PolicyVersion != 0 && input.PolicyVersion != selection.Policy.Version) {
+			writeGovernanceError(w, http.StatusConflict, "requested Governance graph versions differ from the server-configured active selection")
 			return
 		}
 		if h.DB == nil {
@@ -122,12 +139,16 @@ func (h *GovernanceHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if participant == "" {
 			participant = "local-user"
 		}
-		process, err := governance.NewGraphStore(h.DB).StartProcessWithAuthority(r.Context(), input.WorkflowID, input.WorkflowVersion, input.OrganizationID, input.OrganizationVersion, input.PolicyID, input.PolicyVersion, participant, input.Context)
+		process, err := governance.NewGraphStore(h.DB).StartProcessWithAuthority(
+			r.Context(), selection.Workflow.GraphID, selection.Workflow.Version,
+			selection.Organization.GraphID, selection.Organization.Version,
+			selection.Policy.GraphID, selection.Policy.Version, participant, input.Context,
+		)
 		if err != nil {
 			writeGovernanceError(w, http.StatusForbidden, err.Error())
 			return
 		}
-		writeGovernanceJSON(w, http.StatusCreated, map[string]any{"process": process, "authorization_source": "pinned_graphs", "actor_id": participant})
+		writeGovernanceJSON(w, http.StatusCreated, map[string]any{"process": process, "authorization_source": "server_configured_pinned_graphs", "active_graphs": selection, "actor_id": participant})
 	case r.URL.Path == "/api/v1/governance/directives":
 		if r.Method != http.MethodPost {
 			w.Header().Set("Allow", http.MethodPost)

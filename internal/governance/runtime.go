@@ -112,12 +112,22 @@ type PolicyDecision struct {
 }
 type PolicyEngine struct{}
 
-func (PolicyEngine) Evaluate(g PolicyGraph, p Principal, command, resource string, attributes map[string]any) PolicyDecision {
+func (e PolicyEngine) Evaluate(g PolicyGraph, p Principal, command, resource string, attributes map[string]any) PolicyDecision {
+	return e.EvaluateForRecipient(g, p, command, resource, attributes, "", nil)
+}
+
+// EvaluateForRecipient evaluates both the acting role and the server-resolved
+// recipient. Recipient role/kind values must come from the pinned Organization
+// Graph, never from request JSON.
+func (PolicyEngine) EvaluateForRecipient(g PolicyGraph, p Principal, command, resource string, attributes map[string]any, recipientKind string, recipientRoles []string) PolicyDecision {
 	if !p.trusted {
 		return PolicyDecision{Reason: "default deny: principal was not resolved by the server-side AuthorityEngine"}
 	}
+	// Legacy superuser assignments retain their existing semantics. The new
+	// SisFlow Owner role is deliberately not marked superuser and is governed
+	// by explicit v3 policy rules, including recipient constraints.
 	if p.Authority == "superuser" {
-		return PolicyDecision{Allowed: true, Reason: "trusted superuser authority"}
+		return PolicyDecision{Allowed: true, Reason: "trusted legacy superuser authority"}
 	}
 	if err := validatePolicy(g, DefaultCommands()); err != nil {
 		return PolicyDecision{Reason: "default deny: invalid policy graph"}
@@ -132,8 +142,18 @@ func (PolicyEngine) Evaluate(g PolicyGraph, p Principal, command, resource strin
 	for _, role := range p.Roles {
 		principalRoles[role] = true
 	}
+	targetRoles := map[string]bool{}
+	for _, role := range recipientRoles {
+		targetRoles[role] = true
+	}
 	for _, r := range g.Rules {
 		if !principalRoles[r.SubjectRole] || r.Command != command || !resourceMatches(r.Resource, resource) || !policyConditionsMatch(r.Conditions, attributes) {
+			continue
+		}
+		if r.TargetKind != "" && r.TargetKind != recipientKind {
+			continue
+		}
+		if r.TargetRole != "" && !targetRoles[r.TargetRole] {
 			continue
 		}
 		if r.Priority > bestPriority {
