@@ -73,7 +73,7 @@ func (o *Orchestrator) ChatWithDecisionAndEmbeddingForRole(ctx context.Context, 
 	if o == nil || o.LLM == nil {
 		return OrchestrationResult{}, errors.New("AI orchestrator is not configured")
 	}
-	if o.Data == nil && o.Memories == nil {
+	if o.Data == nil && o.Memories == nil && o.Governance == nil {
 		// Keep the caller's final user/assistant message as the last chat item.
 		// The previous implementation appended a system instruction after the
 		// conversation. That made providers (and simple adapters) treat the
