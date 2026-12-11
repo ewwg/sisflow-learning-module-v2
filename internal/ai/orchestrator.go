@@ -28,6 +28,7 @@ type OrchestrationResult struct {
 	SourceWarnings     []ContextSourceWarning `json:"source_warnings,omitempty"`
 	RecordsRead        int                    `json:"records_read"`
 	ToolCalls          int                    `json:"tool_calls"`
+	GovernanceOperations []string `json:"governance_operations,omitempty"`
 	ContextToolOffered bool                   `json:"context_tool_offered"`
 	ContextUnavailable string                 `json:"context_unavailable,omitempty"`
 	BehaviorAnalysis   *BehaviorAnalysis      `json:"behavior_analysis,omitempty"`
@@ -142,6 +143,10 @@ func (o *Orchestrator) ChatWithDecisionAndEmbeddingForRole(ctx context.Context, 
 				continue
 			}
 			if call.Function.Name == "governance_execute" {
+				if len(result.GovernanceOperations) > 0 {
+					conversation = append(conversation, toolErrorMessageFor(call.ID, "governance_execute", "В рамках одной инициативы разрешён только один Governance вызов."))
+					continue
+				}
 				if o.Governance == nil {
 					conversation = append(conversation, toolErrorMessageFor(call.ID, "governance_execute", "Governance runtime недоступен."))
 					continue
@@ -151,9 +156,13 @@ func (o *Orchestrator) ChatWithDecisionAndEmbeddingForRole(ctx context.Context, 
 					conversation = append(conversation, toolErrorMessageFor(call.ID, "governance_execute", "Governance отклонил команду: "+safeOrchestratorError(executeErr)))
 					continue
 				}
+				var executed struct { Operation string `json:"operation"` }
+				if decodeErr := json.Unmarshal([]byte(call.Function.Arguments), &executed); decodeErr == nil && executed.Operation != "" {
+					result.GovernanceOperations = append(result.GovernanceOperations, executed.Operation)
+				}
 				encoded, _ := json.Marshal(value)
 				conversation = append(conversation, Message{Role: "tool", ToolCallID: call.ID, Name: "governance_execute", Content: string(encoded)})
-				log.Printf("[AI][info] event=ai.governance.tool_executed role=%q call_id=%q", role, call.ID)
+				log.Printf("[AI][info] event=ai.governance.tool_executed role=%q operation=%q call_id=%q", role, executed.Operation, call.ID)
 				continue
 			}
 			if call.Function.Name != "search_user_context" {
