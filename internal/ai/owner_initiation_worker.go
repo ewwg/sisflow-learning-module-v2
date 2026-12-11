@@ -110,6 +110,19 @@ func (w *OwnerInitiationWorker) runRoleOnceWithContext(ctx context.Context, role
 			decisionPrompt = ownerDecisionPrompt + "\n\n" + rolePrompt
 		}
 	}
+
+	if startGovernanceWorkflow {
+		// The decision pass intentionally has no Governance executor attached.
+		// It decides whether the approved test is a valid Owner initiative; a
+		// separate pass executes the workflow with the Governance tool enabled.
+		decisionPrompt += `
+
+КОНТЕКСТ ЭТОГО КОНТРОЛИРУЕМОГО ТЕСТА:
+Владелец SisFlow явно разрешил ровно один тест автономной инициативы Owner для проверки недавно подключённой интеграции с Governance.
+Предыдущий отказ относился к более раннему состоянию системы, когда интеграция ещё не была подключена; он не является отказом от этого нового, отдельно разрешённого теста.
+Сейчас ты выполняешь только этап принятия решения. Инструмент Governance на этом этапе намеренно не предоставляется: это не означает, что он недоступен для всей операции, и не является основанием для no_action.
+Оцени основание инициативы, а не техническую доступность инструмента. При положительном решении следующий этап отдельно предоставит Governance-инструмент и выполнит ровно один запуск. Не утверждай, что ты уже запускал Workflow.`
+	}
 	openingPrompt := "Ты действуешь в роли " + roleContext.Title + " системы SisFlow.\n" + rolePrompt + `
 Сформулируй естественное первое сообщение пользователю по указанным основанию и теме. Не упоминай внутренние процессы, модели или телеметрию.`
 
