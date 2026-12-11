@@ -42,6 +42,7 @@ type Orchestrator struct {
 	LLM      *Service
 	Data     DataReader
 	Memories *MemoryStore
+	Governance *GovernanceRuntime
 }
 
 func NewOrchestrator(llm *Service, data DataReader) *Orchestrator {
@@ -90,7 +91,10 @@ func (o *Orchestrator) ChatWithDecisionAndEmbeddingForRole(ctx context.Context, 
 		return OrchestrationResult{Answer: answer, Model: model, ContextUnavailable: "context_sources_unavailable"}, err
 	}
 
-	tool := o.searchUserContextTool()
+	tools := []ToolDefinition{o.searchUserContextTool()}
+	if o.Governance != nil {
+		tools = append(tools, o.Governance.Tool())
+	}
 	conversation := insertSharedContextInstruction(messages)
 	result := OrchestrationResult{SourcesRequested: []string{}, SourcesUsed: []string{}, SourceWarnings: []ContextSourceWarning{}, ContextToolOffered: true}
 	log.Printf("[AI][info] event=ai.orchestrator.started role=%q context_tool=search_user_context", role)
@@ -98,7 +102,7 @@ func (o *Orchestrator) ChatWithDecisionAndEmbeddingForRole(ctx context.Context, 
 	lastModel := ""
 
 	for round := 0; round < maxUserContextToolRounds; round++ {
-		assistant, model, err := o.LLM.ChatWithToolsForRole(ctx, role, conversation, []ToolDefinition{tool})
+		assistant, model, err := o.LLM.ChatWithToolsForRole(ctx, role, conversation, tools)
 		if err != nil {
 			return result, fmt.Errorf("request model response with shared context tool: %w", err)
 		}
@@ -133,8 +137,27 @@ func (o *Orchestrator) ChatWithDecisionAndEmbeddingForRole(ctx context.Context, 
 				continue
 			}
 			result.ToolCalls++
-			if call.Type != "function" || call.Function.Name != "search_user_context" {
-				conversation = append(conversation, toolErrorMessage(call.ID, "Неизвестный инструмент. Доступен только search_user_context."))
+			if call.Type != "function" {
+				conversation = append(conversation, toolErrorMessage(call.ID, "Неизвестный тип инструмента."))
+				continue
+			}
+			if call.Function.Name == "governance_execute" {
+				if o.Governance == nil {
+					conversation = append(conversation, toolErrorMessage(call.ID, "Governance runtime недоступен."))
+					continue
+				}
+				value, executeErr := o.Governance.Execute(ctx, role, call.Function.Arguments)
+				if executeErr != nil {
+					conversation = append(conversation, toolErrorMessage(call.ID, "Governance отклонил команду: "+safeOrchestratorError(executeErr)))
+					continue
+				}
+				encoded, _ := json.Marshal(value)
+				conversation = append(conversation, Message{Role: "tool", ToolCallID: call.ID, Name: "governance_execute", Content: string(encoded)})
+				log.Printf("[AI][info] event=ai.governance.tool_executed role=%q call_id=%q", role, call.ID)
+				continue
+			}
+			if call.Function.Name != "search_user_context" {
+				conversation = append(conversation, toolErrorMessage(call.ID, "Неизвестный инструмент."))
 				continue
 			}
 			args, err := parseSearchUserContextArgs(call.Function.Arguments)
