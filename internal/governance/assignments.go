@@ -247,8 +247,8 @@ func (s *GraphStore) AcknowledgeAssignment(ctx context.Context, assignmentID, ac
 
 // StartAssignment is the explicit user action that releases a queued assignment
 // to Governance Dispatch. Actor and participant identities are intentionally
-// separate: local-user is the authenticated Governance principal; sissy is the
-// assigned participant identity.
+// separate: the trusted AI actor and the assigned participant identity are distinct;
+// learner-originated operations resolve both to sissy.
 func (s *GraphStore) StartAssignment(ctx context.Context, assignmentID, actorID, participantID string) (Assignment, error) {
 	if strings.TrimSpace(actorID) == "" || strings.TrimSpace(participantID) == "" {
 		return Assignment{}, fmt.Errorf("server-resolved actor and participant are required")
