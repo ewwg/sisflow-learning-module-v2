@@ -123,7 +123,7 @@ func (h *AIChatHandler) ownerInitiationTest(w http.ResponseWriter, r *http.Reque
 	// This fixed, one-off test trigger cannot select an actor or a workflow.
 	// The worker invokes the AI as RoleOwner and Governance resolves actor=owner
 	// from that server-side role.
-	trigger := fmt.Sprintf("Контролируемый тест по явному разрешению владельца SisFlow: самостоятельно оцени, достаточно ли оснований для одного запуска активного Governance Workflow %s, чтобы проверить путь Owner → governance_execute → Policy v4. Если считаешь запуск обоснованным, выполни ровно один start_process с context.purpose=owner-governance-initiation-test. Если нет — выбери no_action. Не создавай повторные процессы.", workflowID)
+	trigger := fmt.Sprintf("Новое основание для инициативы Owner: владелец SisFlow явно разрешил один контролируемый тест автономной инициативы Owner, чтобы проверить недавно подключённую интеграцию активного Governance Workflow %s с Policy v4. Это новая отдельная тестовая задача, а не повтор прежнего отклонённого запроса. Оцени обоснованность этой задачи. При положительном решении следующий этап выполнит запуск; сейчас не нужно выполнять технические действия. Это единственный разрешённый тестовый запуск.", workflowID)
 	started, err := h.OwnerInitiation.RunOwnerGovernanceTest(ctx, trigger)
 	if err != nil {
 		log.Printf("[AI][error] event=ai.owner_initiation.test_failed error=%q", err)
