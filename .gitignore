@@ -18,7 +18,7 @@ data/
 *.exe
 *.dll
 *.pdb
-
+config.json
 # Images (course photos, datasets, inspiration, contact sheets)
 *.jpg
 *.jpeg
