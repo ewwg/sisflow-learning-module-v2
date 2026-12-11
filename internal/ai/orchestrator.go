@@ -40,10 +40,11 @@ type ContextSourceWarning struct {
 }
 
 type Orchestrator struct {
-	LLM      *Service
-	Data     DataReader
-	Memories *MemoryStore
-	Governance *GovernanceRuntime
+	LLM                       *Service
+	Data                      DataReader
+	Memories                  *MemoryStore
+	Governance                *GovernanceRuntime
+	MaxGovernanceExecutions   int
 }
 
 func NewOrchestrator(llm *Service, data DataReader) *Orchestrator {
@@ -143,8 +144,8 @@ func (o *Orchestrator) ChatWithDecisionAndEmbeddingForRole(ctx context.Context, 
 				continue
 			}
 			if call.Function.Name == "governance_execute" {
-				if len(result.GovernanceOperations) > 0 {
-					conversation = append(conversation, toolErrorMessageFor(call.ID, "governance_execute", "В рамках одной инициативы разрешён только один Governance вызов."))
+				if o.MaxGovernanceExecutions > 0 && len(result.GovernanceOperations) >= o.MaxGovernanceExecutions {
+					conversation = append(conversation, toolErrorMessageFor(call.ID, "governance_execute", "Достигнут лимит Governance вызовов для этой операции."))
 					continue
 				}
 				if o.Governance == nil {
