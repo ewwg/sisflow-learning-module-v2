@@ -125,7 +125,7 @@ func (PolicyEngine) EvaluateForRecipient(g PolicyGraph, p Principal, command, re
 	}
 	// Legacy superuser assignments retain their existing semantics. The new
 	// SisFlow Owner role is deliberately not marked superuser and is governed
-	// by explicit v3 policy rules, including recipient constraints.
+	// by explicit Policy Graph rules, including recipient constraints.
 	if p.Authority == "superuser" {
 		return PolicyDecision{Allowed: true, Reason: "trusted legacy superuser authority"}
 	}
