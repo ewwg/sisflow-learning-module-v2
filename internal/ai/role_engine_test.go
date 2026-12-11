@@ -11,7 +11,7 @@ func TestRoleEngineResolvesAllRolesAndOwnerSuperuser(t *testing.T) {
 		input string
 		want  Role
 	}{
-		{"curator", RoleCurator}, {"trainer", RoleTrainer}, {"psychologist", RolePsychologist}, {"owner", RoleOwner}, {"unknown", RoleCurator},
+		{"curator", RoleCurator}, {"trainer", RoleTrainer}, {"psychologist", RolePsychologist}, {"owner", RoleOwner}, {"content_provider", RoleContentProvider}, {"unknown", RoleCurator},
 	}
 	for _, tc := range cases {
 		got := engine.Resolve(tc.input, "")
@@ -53,5 +53,22 @@ func TestTrainerPromptDefinesLongitudinalTeachingBehavior(t *testing.T) {
 		if !strings.Contains(trainerPrompt, required) {
 			t.Errorf("Trainer prompt missing %q", required)
 		}
+	}
+}
+
+func TestContentProviderRoleUsesDedicatedPromptAndGovernanceIdentity(t *testing.T) {
+	role := NewRoleEngine().Resolve("content_provider", "")
+	if role.ID != RoleContentProvider {
+		t.Fatalf("role=%q", role.ID)
+	}
+	prompt, err := NewPromptStore("").Role(RoleContentProvider)
+	if err != nil {
+		t.Fatalf("load Content Provider prompt: %v", err)
+	}
+	if !strings.Contains(prompt, "Content Provider") {
+		t.Fatalf("unexpected prompt: %s", prompt)
+	}
+	if got := governanceParticipantForRole(RoleContentProvider); got != "content-provider" {
+		t.Fatalf("Governance participant=%q", got)
 	}
 }

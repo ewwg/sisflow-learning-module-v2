@@ -29,7 +29,7 @@ type ToolCallFunction struct {
 	Arguments string `json:"arguments"`
 }
 
-// ToolDefinition is the provider-neutral read-only tool schema exposed to all roles.
+// ToolDefinition is the provider-neutral tool schema exposed to the active AI role.
 type ToolDefinition struct {
 	Type     string             `json:"type"`
 	Function ToolFunctionSchema `json:"function"`

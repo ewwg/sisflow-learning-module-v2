@@ -17,8 +17,6 @@ type GovernanceHandler struct {
 	Registry       *governance.Registry
 	Commands       *governance.CommandRegistry
 	DB             *sql.DB
-	ParticipantID  string // server-resolved Governance actor (local-user); never read from request JSON
-	AssigneeID     string // server-resolved participant inbox identity (sissy); never read from request JSON
 	Dispatch       *governance.DispatchEngine
 	GraphSelection governance.GraphSelection // active graph versions loaded from server config
 }
@@ -135,10 +133,7 @@ func (h *GovernanceHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			writeGovernanceError(w, http.StatusServiceUnavailable, "governance database is not configured")
 			return
 		}
-		participant := strings.TrimSpace(h.ParticipantID)
-		if participant == "" {
-			participant = "local-user"
-		}
+		participant := ""
 		process, err := governance.NewGraphStore(h.DB).StartProcessWithAuthority(
 			r.Context(), selection.Workflow.GraphID, selection.Workflow.Version,
 			selection.Organization.GraphID, selection.Organization.Version,
@@ -168,10 +163,7 @@ func (h *GovernanceHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			writeGovernanceError(w, http.StatusServiceUnavailable, "governance database is not configured")
 			return
 		}
-		participant := strings.TrimSpace(h.ParticipantID)
-		if participant == "" {
-			participant = "local-user"
-		}
+		participant := ""
 		d, err := governance.NewGraphStore(h.DB).CreateDirective(r.Context(), input.ProcessID, participant, input.Title, input.Body)
 		if err != nil {
 			writeGovernanceError(w, http.StatusForbidden, err.Error())
@@ -184,10 +176,7 @@ func (h *GovernanceHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				writeGovernanceError(w, http.StatusServiceUnavailable, "governance database is not configured")
 				return
 			}
-			assignee := strings.TrimSpace(h.AssigneeID)
-			if assignee == "" {
-				assignee = "sissy"
-			}
+			assignee := "sissy"
 			items, err := governance.NewGraphStore(h.DB).ListAssignmentsForParticipant(r.Context(), assignee)
 			if err != nil {
 				writeGovernanceError(w, http.StatusInternalServerError, err.Error())
@@ -218,10 +207,7 @@ func (h *GovernanceHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			writeGovernanceError(w, http.StatusServiceUnavailable, "governance database is not configured")
 			return
 		}
-		participant := strings.TrimSpace(h.ParticipantID)
-		if participant == "" {
-			participant = "local-user"
-		}
+		participant := ""
 		a, err := governance.NewGraphStore(h.DB).CreateAssignmentWithExecution(r.Context(), input.DirectiveID, participant, input.AssignedTo, input.Title, input.Instructions, input.Execution, governance.AssignmentPlan{DeadlineAt: input.DeadlineAt, EstimatedDurationMinutes: input.EstimatedDurationMinutes})
 		if err != nil {
 			writeGovernanceError(w, http.StatusForbidden, err.Error())
@@ -250,14 +236,8 @@ func (h *GovernanceHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			writeGovernanceError(w, http.StatusServiceUnavailable, "governance database is not configured")
 			return
 		}
-		actor := strings.TrimSpace(h.ParticipantID)
-		if actor == "" {
-			actor = "local-user"
-		}
-		participant := strings.TrimSpace(h.AssigneeID)
-		if participant == "" {
-			participant = "sissy"
-		}
+		actor := "sissy"
+		participant := "sissy"
 		a, err := governance.NewGraphStore(h.DB).AcknowledgeAssignment(r.Context(), id, actor, participant)
 		if err != nil {
 			writeGovernanceError(w, http.StatusConflict, err.Error())
@@ -286,14 +266,8 @@ func (h *GovernanceHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			writeGovernanceError(w, http.StatusBadRequest, err.Error())
 			return
 		}
-		actor := strings.TrimSpace(h.ParticipantID)
-		if actor == "" {
-			actor = "local-user"
-		}
-		participant := strings.TrimSpace(h.AssigneeID)
-		if participant == "" {
-			participant = "sissy"
-		}
+		actor := "sissy"
+		participant := "sissy"
 		a, err := governance.NewGraphStore(h.DB).StartAssignment(r.Context(), id, actor, participant)
 		if err != nil {
 			writeGovernanceError(w, http.StatusConflict, err.Error())
@@ -326,14 +300,8 @@ func (h *GovernanceHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			writeGovernanceError(w, http.StatusBadRequest, err.Error())
 			return
 		}
-		participant := strings.TrimSpace(h.AssigneeID)
-		if participant == "" {
-			participant = "sissy"
-		}
-		actor := strings.TrimSpace(h.ParticipantID)
-		if actor == "" {
-			actor = "local-user"
-		}
+		participant := "sissy"
+		actor := "sissy"
 		slot, err := governance.NewGraphStore(h.DB).CreateAssignmentScheduleSlot(r.Context(), id, participant, actor, input.StartsAt, input.DurationMinutes, input.ScheduleMode)
 		if err != nil {
 			writeGovernanceError(w, http.StatusConflict, err.Error())
@@ -395,10 +363,7 @@ func (h *GovernanceHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			writeGovernanceError(w, http.StatusServiceUnavailable, "governance database is not configured")
 			return
 		}
-		participant := strings.TrimSpace(h.ParticipantID)
-		if participant == "" {
-			participant = "local-user"
-		}
+		participant := "sissy"
 		payload := map[string]any{}
 		if len(input.Result) > 0 {
 			payload["result"] = input.Result
@@ -437,10 +402,7 @@ func (h *GovernanceHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			writeGovernanceError(w, http.StatusServiceUnavailable, "governance database is not configured")
 			return
 		}
-		participant := strings.TrimSpace(h.ParticipantID)
-		if participant == "" {
-			participant = "local-user"
-		}
+		participant := ""
 		process, err := governance.NewGraphStore(h.DB).AdvanceProcessWithAuthority(r.Context(), processID, participant, input.Command, input.ContextPatch)
 		if err != nil {
 			writeGovernanceError(w, http.StatusConflict, err.Error())
