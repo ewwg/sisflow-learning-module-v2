@@ -279,6 +279,51 @@ func TestPolicyRecipientConstraintsAndV3AuthorityModel(t *testing.T) {
 	}
 }
 
+func TestPolicyV4ExampleAllowsOwnerToStartWorkflow(t *testing.T) {
+	orgBytes, err := os.ReadFile("../../governance/examples/v1/organization-v3.example.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	policyBytes, err := os.ReadFile("../../governance/examples/v1/policy-v4.example.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var org OrganizationGraph
+	var policy PolicyGraph
+	if err = json.Unmarshal(orgBytes, &org); err != nil {
+		t.Fatal(err)
+	}
+	if err = json.Unmarshal(policyBytes, &policy); err != nil {
+		t.Fatal(err)
+	}
+	if err = validateOrganization(org); err != nil {
+		t.Fatalf("Organization v3: %v", err)
+	}
+	if err = validatePolicy(policy, DefaultCommands()); err != nil {
+		t.Fatalf("Policy v4: %v", err)
+	}
+
+	const resource = "workflow.management-assignment-lifecycle"
+	owner, err := (AuthorityEngine{}).ResolvePrincipal(org, "owner", resource)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decision := (PolicyEngine{}).Evaluate(policy, owner, "workflow.start", resource, map[string]any{
+		"workflow_id": "management-assignment-lifecycle",
+	})
+	if !decision.Allowed || decision.RuleID != "owner-can-start-workflow" {
+		t.Fatalf("Owner workflow.start decision = %+v, want allow by owner-can-start-workflow", decision)
+	}
+
+	trainer := Principal{ID: "trainer", Role: "trainer", trusted: true}
+	decision = (PolicyEngine{}).Evaluate(policy, trainer, "workflow.start", resource, map[string]any{
+		"workflow_id": "management-assignment-lifecycle",
+	})
+	if decision.Allowed {
+		t.Fatalf("Trainer unexpectedly allowed to start workflow: %+v", decision)
+	}
+}
+
 func TestV3ExampleGraphsValidateAndAuthorizeRecipients(t *testing.T) {
 	orgBytes, err := os.ReadFile("../../governance/examples/v1/organization-v3.example.json")
 	if err != nil {
