@@ -49,7 +49,7 @@ func (s *PromptStore) Load(name string) (string, error) {
 
 func (s *PromptStore) Role(role Role) (string, error) {
 	switch role {
-	case RoleCurator, RoleTrainer, RolePsychologist, RoleOwner:
+	case RoleCurator, RoleTrainer, RolePsychologist, RoleOwner, RoleContentProvider:
 	default:
 		role = RoleCurator
 	}
