@@ -475,6 +475,7 @@ func main() {
 	aiHandler := &httpapi.AIChatHandler{
 		Service: aiService, ContextBuilder: aiContextBuilder,
 		DataAccess: &ai.DataAccess{DB: db}, Prompts: aiPrompts,
+		Governance: ai.NewGovernanceRuntime(db, cfg.Governance),
 	}
 	var aiTriggerDispatcher *ai.EventTriggerDispatcher
 	if db != nil {
