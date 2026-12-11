@@ -26,7 +26,7 @@
     },
     "policy": {
       "graph_id": "sisflow-ai-governance-policy",
-      "version": 3
+      "version": 4
     },
     "workflow": {
       "graph_id": "management-assignment-lifecycle",
