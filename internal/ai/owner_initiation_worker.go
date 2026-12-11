@@ -72,6 +72,20 @@ func (w *OwnerInitiationWorker) RunRoleOnce(ctx context.Context, role Role) (boo
 
 // RunRoleOnceWithContext evaluates a role using a concrete event supplied by a trigger rule.
 func (w *OwnerInitiationWorker) RunRoleOnceWithContext(ctx context.Context, role Role, triggerContext string) (bool, error) {
+	return w.runRoleOnceWithContext(ctx, role, triggerContext, false)
+}
+
+// RunOwnerGovernanceTest is the explicit, one-off path that asks Owner to decide
+// whether to start the active Governance workflow. Ordinary Owner initiatives
+// never start Governance processes implicitly.
+func (w *OwnerInitiationWorker) RunOwnerGovernanceTest(ctx context.Context, triggerContext string) (bool, error) {
+	return w.runRoleOnceWithContext(ctx, RoleOwner, triggerContext, true)
+}
+
+func (w *OwnerInitiationWorker) runRoleOnceWithContext(ctx context.Context, role Role, triggerContext string, startGovernanceWorkflow bool) (bool, error) {
+	if startGovernanceWorkflow && role != RoleOwner {
+		return false, errors.New("Governance workflow initiation test is restricted to Owner")
+	}
 	if w == nil || w.DB == nil || w.Service == nil || !w.Service.Enabled() || w.Conversations == nil {
 		return false, errors.New("AI role initiation dependencies are not configured")
 	}
@@ -157,7 +171,7 @@ func (w *OwnerInitiationWorker) RunRoleOnceWithContext(ctx context.Context, role
 	}
 
 	var openingResult OrchestrationResult
-	if role == RoleOwner {
+	if startGovernanceWorkflow {
 		if w.Governance == nil {
 			return fail(errors.New("Owner Governance runtime is not configured"))
 		}
