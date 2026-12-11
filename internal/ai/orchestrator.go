@@ -28,7 +28,7 @@ type OrchestrationResult struct {
 	SourceWarnings     []ContextSourceWarning `json:"source_warnings,omitempty"`
 	RecordsRead        int                    `json:"records_read"`
 	ToolCalls          int                    `json:"tool_calls"`
-	GovernanceOperations []string `json:"governance_operations,omitempty"`
+	GovernanceOperations []string               `json:"governance_operations,omitempty"`
 	ContextToolOffered bool                   `json:"context_tool_offered"`
 	ContextUnavailable string                 `json:"context_unavailable,omitempty"`
 	BehaviorAnalysis   *BehaviorAnalysis      `json:"behavior_analysis,omitempty"`
@@ -40,11 +40,11 @@ type ContextSourceWarning struct {
 }
 
 type Orchestrator struct {
-	LLM                       *Service
-	Data                      DataReader
-	Memories                  *MemoryStore
-	Governance                *GovernanceRuntime
-	MaxGovernanceExecutions   int
+	LLM                     *Service
+	Data                    DataReader
+	Memories                *MemoryStore
+	Governance              *GovernanceRuntime
+	MaxGovernanceExecutions int
 }
 
 func NewOrchestrator(llm *Service, data DataReader) *Orchestrator {
@@ -157,7 +157,9 @@ func (o *Orchestrator) ChatWithDecisionAndEmbeddingForRole(ctx context.Context, 
 					conversation = append(conversation, toolErrorMessageFor(call.ID, "governance_execute", "Governance отклонил команду: "+safeOrchestratorError(executeErr)))
 					continue
 				}
-				var executed struct { Operation string `json:"operation"` }
+				var executed struct {
+					Operation string `json:"operation"`
+				}
 				if decodeErr := json.Unmarshal([]byte(call.Function.Arguments), &executed); decodeErr == nil && executed.Operation != "" {
 					result.GovernanceOperations = append(result.GovernanceOperations, executed.Operation)
 				}
