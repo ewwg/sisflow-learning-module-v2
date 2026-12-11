@@ -36,7 +36,7 @@ type AIChatHandler struct {
 	DataAccess     ai.DataReader
 	Interventions  *ai.InterventionManager
 	Prompts        *ai.PromptStore
-	Governance     *ai.GovernanceRuntime
+	Governance      *ai.GovernanceRuntime
 	OwnerInitiation *ai.OwnerInitiationWorker
 }
 
@@ -98,7 +98,6 @@ func (h *AIChatHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	http.NotFound(w, r)
 }
 
-
 func (h *AIChatHandler) ownerInitiationTest(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		w.Header().Set("Allow", http.MethodPost)
@@ -132,9 +131,9 @@ func (h *AIChatHandler) ownerInitiationTest(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	writeAIJSON(w, http.StatusOK, map[string]any{
-		"role": "owner",
-		"initiated": started,
-		"workflow_id": workflowID,
+		"role":                "owner",
+		"initiated":           started,
+		"workflow_id":         workflowID,
 		"governance_operation": "start_process",
 	})
 }
