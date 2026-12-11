@@ -118,7 +118,7 @@ func TestGovernanceDispatchStatusRequiresConfiguredDatabase(t *testing.T) {
 func TestGovernanceAssignmentAcknowledgeRequiresDatabase(t *testing.T) {
 	r := httptest.NewRequest(http.MethodPost, "/api/v1/governance/assignments/00000000-0000-0000-0000-000000000001/acknowledge", bytes.NewBufferString(`{}`))
 	w := httptest.NewRecorder()
-	(&GovernanceHandler{ParticipantID: "local-user"}).ServeHTTP(w, r)
+	(&GovernanceHandler{}).ServeHTTP(w, r)
 	if w.Code != http.StatusServiceUnavailable {
 		t.Fatalf("expected 503 without database, got %d: %s", w.Code, w.Body.String())
 	}
