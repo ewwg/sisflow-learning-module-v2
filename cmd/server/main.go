@@ -192,7 +192,7 @@ func (e learningRuntimeGovernanceExecutor) Execute(ctx context.Context, request 
 	spec := request.Assignment.Execution
 	payload, err := json.Marshal(coreAssignmentExecuteRequest{
 		AssignmentID: request.Assignment.ID, AssignmentItemID: spec.AssignmentItemID,
-		UserID: "local-user", SessionID: request.ExecutionID,
+		UserID: "sissy", SessionID: request.ExecutionID,
 		CourseID: spec.CourseID, CourseVersion: spec.CourseVersion,
 	})
 	if err != nil {
