@@ -483,6 +483,8 @@ func main() {
 		aiHandler.Memories = &ai.MemoryStore{DB: db}
 		aiHandler.Interventions = ai.NewInterventionManager(db)
 		roleInitiation := ai.NewOwnerInitiationWorker(db, aiService, aiContextBuilder, aiHandler.Conversations, aiHandler.Memories, notificationService, aiPrompts)
+		roleInitiation.Governance = aiHandler.Governance
+		aiHandler.OwnerInitiation = roleInitiation
 		aiTriggerDispatcher = &ai.EventTriggerDispatcher{
 			DB: db,
 			Memories: &ai.LearningMemoryWriter{DB: db, Embed: aiService.Embed},
