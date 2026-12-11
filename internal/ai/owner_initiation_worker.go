@@ -27,7 +27,7 @@ type OwnerInitiationDecision struct {
 
 // OwnerInitiationWorker lets the Owner role independently decide whether a
 // new conversation is warranted. It reuses the normal AI service, context,
-// conversation, memory and notification stores.
+// conversation, memory, Governance and notification stores.
 type OwnerInitiationWorker struct {
 	DB            *sql.DB
 	Service       *Service
