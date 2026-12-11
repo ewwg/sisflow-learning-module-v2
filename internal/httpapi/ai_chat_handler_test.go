@@ -33,6 +33,23 @@ func TestAIChatHandlerReturnsProviderAnswer(t *testing.T) {
 	}
 }
 
+func TestOwnerInitiationTestRouteRequiresPostAndConfiguredWorker(t *testing.T) {
+	handler := &AIChatHandler{}
+	getRequest := httptest.NewRequest(http.MethodGet, "/api/v1/ai/owner-initiation/test", nil)
+	getResponse := httptest.NewRecorder()
+	handler.ServeHTTP(getResponse, getRequest)
+	if getResponse.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("GET status=%d body=%s", getResponse.Code, getResponse.Body.String())
+	}
+
+	postRequest := httptest.NewRequest(http.MethodPost, "/api/v1/ai/owner-initiation/test", nil)
+	postResponse := httptest.NewRecorder()
+	handler.ServeHTTP(postResponse, postRequest)
+	if postResponse.Code != http.StatusServiceUnavailable {
+		t.Fatalf("POST without worker status=%d body=%s", postResponse.Code, postResponse.Body.String())
+	}
+}
+
 func TestAIChatHandlerRejectsSystemRoleFromClient(t *testing.T) {
 	service := ai.NewService(ai.Config{Provider: "openai-compatible", APIKey: "secret", Model: "test", Enabled: true}, fakeAIProvider{})
 	handler := &AIChatHandler{Service: service}
