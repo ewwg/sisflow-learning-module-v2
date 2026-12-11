@@ -10,6 +10,7 @@ const (
 	RoleTrainer      Role = "trainer"
 	RolePsychologist Role = "psychologist"
 	RoleOwner        Role = "owner"
+	RoleContentProvider Role = "content_provider"
 )
 
 // RoleContext contains server-resolved identity and authority metadata.
@@ -36,6 +37,8 @@ func (e *RoleEngine) Resolve(requested, current string) RoleContext {
 		return RoleContext{ID: RolePsychologist, Title: "Психолог", Authority: "role"}
 	case RoleOwner:
 		return RoleContext{ID: RoleOwner, Title: "Владелец", Authority: "superuser"}
+	case RoleContentProvider:
+		return RoleContext{ID: RoleContentProvider, Title: "Поставщик контента", Authority: "role"}
 	default:
 		return RoleContext{ID: RoleCurator, Title: "Куратор", Authority: "role"}
 	}
@@ -43,7 +46,7 @@ func (e *RoleEngine) Resolve(requested, current string) RoleContext {
 
 func (e *RoleEngine) Valid(role string) bool {
 	switch Role(strings.ToLower(strings.TrimSpace(role))) {
-	case RoleCurator, RoleTrainer, RolePsychologist, RoleOwner:
+	case RoleCurator, RoleTrainer, RolePsychologist, RoleOwner, RoleContentProvider:
 		return true
 	default:
 		return false

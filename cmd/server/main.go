@@ -192,7 +192,7 @@ func (e learningRuntimeGovernanceExecutor) Execute(ctx context.Context, request 
 	spec := request.Assignment.Execution
 	payload, err := json.Marshal(coreAssignmentExecuteRequest{
 		AssignmentID: request.Assignment.ID, AssignmentItemID: spec.AssignmentItemID,
-		UserID: "local-user", SessionID: request.ExecutionID,
+		UserID: "sissy", SessionID: request.ExecutionID,
 		CourseID: spec.CourseID, CourseVersion: spec.CourseVersion,
 	})
 	if err != nil {
@@ -468,13 +468,14 @@ func main() {
 			}
 		}()
 	}
-	mux.Handle("/api/v1/governance/", &httpapi.GovernanceHandler{DB: db, ParticipantID: "local-user", AssigneeID: "sissy", Dispatch: governanceDispatch, GraphSelection: cfg.Governance})
+	mux.Handle("/api/v1/governance/", &httpapi.GovernanceHandler{DB: db, Dispatch: governanceDispatch, GraphSelection: cfg.Governance})
 	aiService := ai.NewService(cfg.LLM, nil)
 	aiPrompts := ai.NewPromptStore(filepath.Join("data", "ai", "prompts"))
 	aiContextBuilder := &ai.ContextBuilder{DB: db}
 	aiHandler := &httpapi.AIChatHandler{
 		Service: aiService, ContextBuilder: aiContextBuilder,
 		DataAccess: &ai.DataAccess{DB: db}, Prompts: aiPrompts,
+		Governance: ai.NewGovernanceRuntime(db, cfg.Governance),
 	}
 	var aiTriggerDispatcher *ai.EventTriggerDispatcher
 	if db != nil {
