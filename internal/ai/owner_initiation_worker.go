@@ -148,8 +148,11 @@ func (w *OwnerInitiationWorker) RunRoleOnceWithContext(ctx context.Context, role
 		log.Printf("[AI][info] event=ai.role_initiation.suppressed reason=cooldown role=%q", role)
 		return false, nil
 	}
+	governanceStarted := false
 	fail := func(err error) (bool, error) {
-		w.releaseCooldown(ctx, role)
+		if !governanceStarted {
+			w.releaseCooldown(ctx, role)
+		}
 		return false, err
 	}
 
@@ -170,11 +173,16 @@ func (w *OwnerInitiationWorker) RunRoleOnceWithContext(ctx context.Context, role
 			ctx, ownerInitiationUserID, role, workflowMessages, Decision{}, nil, w.Service.EmbeddingModel(), "", 0,
 		)
 		if err != nil {
+			if containsString(openingResult.GovernanceOperations, "start_process") {
+				governanceStarted = true
+				return false, fmt.Errorf("Owner started the Governance process, but completion of the initiation response failed: %w", err)
+			}
 			return fail(fmt.Errorf("execute Owner Governance workflow: %w", err))
 		}
 		if !containsString(openingResult.GovernanceOperations, "start_process") {
 			return fail(errors.New("Owner did not successfully execute governance_execute start_process"))
 		}
+		governanceStarted = true
 	} else {
 		openingMessages := []Message{
 			{Role: "system", Content: openingPrompt},
@@ -227,13 +235,6 @@ func (w *OwnerInitiationWorker) RunRoleOnceWithContext(ctx context.Context, role
 	}
 	log.Printf("[AI][info] event=ai.role_initiation.started role=%q conversation_id=%q topic=%q model=%q decision_tool_calls=%d decision_sources=%q workflow_operations=%q opening_tool_calls=%d opening_sources=%q", role, conversation.ID, decision.Topic, model, decisionResult.ToolCalls, decisionResult.SourcesUsed, openingResult.GovernanceOperations, openingResult.ToolCalls, openingResult.SourcesUsed)
 	return true, nil
-}
-
-func containsString(values []string, target string) bool {
-	for _, value := range values {
-		if value == target { return true }
-	}
-	return false
 }
 
 func (w *OwnerInitiationWorker) releaseCooldown(ctx context.Context, role Role) {
