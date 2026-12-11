@@ -178,6 +178,7 @@ func (w *OwnerInitiationWorker) runRoleOnceWithContext(ctx context.Context, role
 		workflowOrchestrator := NewOrchestrator(w.Service, &DataAccess{DB: w.DB})
 		workflowOrchestrator.Memories = w.Memories
 		workflowOrchestrator.Governance = w.Governance
+		workflowOrchestrator.MaxGovernanceExecutions = 1
 		workflowPrompt := "Ты — Owner SisFlow. Ты уже самостоятельно принял положительное решение начать инициативу. Теперь выполни ровно один запуск активного Governance Workflow через инструмент governance_execute. Используй operation=start_process и context.purpose=owner-governance-initiation-test. Не передавай actor_id, participant_id, role или workflow_id: сервер сам назначит actor=owner и выберет активный Workflow. Не вызывай Governance повторно. После успешного выполнения сформулируй короткое первое сообщение пользователю. Если инструмент вернёт ошибку, не утверждай, что процесс создан."
 		workflowMessages := []Message{
 			{Role: "system", Content: rolePrompt + "\n\n" + workflowPrompt},
