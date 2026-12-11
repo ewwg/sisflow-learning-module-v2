@@ -143,12 +143,12 @@ func (o *Orchestrator) ChatWithDecisionAndEmbeddingForRole(ctx context.Context, 
 			}
 			if call.Function.Name == "governance_execute" {
 				if o.Governance == nil {
-					conversation = append(conversation, toolErrorMessage(call.ID, "Governance runtime недоступен."))
+					conversation = append(conversation, toolErrorMessageFor(call.ID, "governance_execute", "Governance runtime недоступен."))
 					continue
 				}
 				value, executeErr := o.Governance.Execute(ctx, role, call.Function.Arguments)
 				if executeErr != nil {
-					conversation = append(conversation, toolErrorMessage(call.ID, "Governance отклонил команду: "+safeOrchestratorError(executeErr)))
+					conversation = append(conversation, toolErrorMessageFor(call.ID, "governance_execute", "Governance отклонил команду: "+safeOrchestratorError(executeErr)))
 					continue
 				}
 				encoded, _ := json.Marshal(value)
@@ -473,7 +473,11 @@ func encodeToolReadResults(query string, results []DataReadResult) string {
 }
 
 func toolErrorMessage(callID, message string) Message {
-	return Message{Role: "tool", ToolCallID: callID, Name: "search_user_context", Content: `{"error":` + mustJSONString(message) + `}`}
+	return toolErrorMessageFor(callID, "search_user_context", message)
+}
+
+func toolErrorMessageFor(callID, toolName, message string) Message {
+	return Message{Role: "tool", ToolCallID: callID, Name: toolName, Content: `{"error":` + mustJSONString(message) + `}`}
 }
 
 func mustJSONString(value string) string {
