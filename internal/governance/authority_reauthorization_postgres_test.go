@@ -51,8 +51,12 @@ func TestPostgresPolicyReauthorizationRequiresMatchingAuditEvent(t *testing.T) {
 		}
 		defer tx.Rollback()
 		fixture := insertReauthorizationFixture(t, tx)
+		var transactionID string
+		if err := tx.QueryRow(`SELECT txid_current()::text`).Scan(&transactionID); err != nil {
+			t.Fatal(err)
+		}
 		metadata := fmt.Sprintf(
-			`{"from_policy_graph_id":%q,"from_policy_version":%d,"to_policy_graph_id":%q,"to_policy_version":%d,"organization_graph_id":%q,"organization_version":%d,"reason":"integration test","authorization_rule":"owner-can-reauthorize-process-policy"}`,
+			`{"transaction_id":%q,"from_policy_graph_id":%q,"from_policy_version":%d,"to_policy_graph_id":%q,"to_policy_version":%d,"organization_graph_id":%q,"organization_version":%d,"reason":"integration test","authorization_rule":"owner-can-reauthorize-process-policy"}`, transactionID,
 			fixture.policyID, fixture.oldPolicyVersion,
 			fixture.policyID, fixture.newPolicyVersion,
 			fixture.organizationID, fixture.organizationVersion,
