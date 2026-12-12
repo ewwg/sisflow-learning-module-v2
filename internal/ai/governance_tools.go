@@ -32,7 +32,7 @@ func (g *GovernanceRuntime) Tool() ToolDefinition {
 		"type": "object",
 		"additionalProperties": false,
 		"properties": map[string]any{
-			"operation": map[string]any{"type":"string","enum":[]string{"start_process","create_directive","create_assignment","assignment_action","advance_process"}},
+			"operation": map[string]any{"type":"string","enum":[]string{"start_process","create_directive","create_assignment","assignment_action","advance_process","reauthorize_process_policy"}},
 			"process_id": map[string]any{"type":"string"},
 			"workflow_id": map[string]any{"type":"string"},
 			"title": map[string]any{"type":"string"},
@@ -50,6 +50,7 @@ func (g *GovernanceRuntime) Tool() ToolDefinition {
 			"payload": map[string]any{"type":"object"},
 			"command": map[string]any{"type":"string"},
 			"context": map[string]any{"type":"object"},
+			"reason": map[string]any{"type":"string"},
 		},
 		"required": []string{"operation"},
 	})
@@ -75,6 +76,7 @@ type governanceToolArgs struct {
 	Payload     map[string]any               `json:"payload,omitempty"`
 	Command     string                       `json:"command,omitempty"`
 	Context     map[string]any               `json:"context,omitempty"`
+	Reason      string                       `json:"reason,omitempty"`
 }
 
 // Execute binds the actor to the role that the server resolved for this chat.
@@ -132,6 +134,22 @@ func (g *GovernanceRuntime) Execute(ctx context.Context, role Role, raw string) 
 		assignment, err := g.Store.AssignmentAction(ctx,args.AssignmentID,actor,args.Action,args.Payload)
 		if err != nil { return nil,err }
 		return map[string]any{"assignment":assignment,"actor_id":actor},nil
+	case "reauthorize_process_policy":
+		if role != RoleOwner {
+			return nil, fmt.Errorf("only the Owner role may request process Policy reauthorization")
+		}
+		if err := g.Selection.Validate(); err != nil {
+			return nil, fmt.Errorf("active Governance graph selection is invalid: %w", err)
+		}
+		if strings.TrimSpace(args.ProcessID) == "" || strings.TrimSpace(args.Reason) == "" {
+			return nil, fmt.Errorf("process_id and reason are required")
+		}
+		process, err := g.Store.ReauthorizeProcessPolicy(ctx, args.ProcessID, actor,
+			g.Selection.Policy.GraphID, g.Selection.Policy.Version, args.Reason)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"process": process, "actor_id": actor, "reauthorized": true}, nil
 	case "advance_process":
 		if strings.TrimSpace(args.ProcessID)=="" || strings.TrimSpace(args.Command)=="" {
 			return nil, fmt.Errorf("process_id and command are required")
