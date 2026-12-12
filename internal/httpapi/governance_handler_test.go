@@ -133,7 +133,7 @@ func TestGovernanceProcessStartCannotOverrideConfiguredGraphSelection(t *testing
 	body := []byte(`{"policy_graph_id":"management-policy-example","policy_version":2}`)
 	r := httptest.NewRequest(http.MethodPost, "/api/v1/governance/processes", bytes.NewReader(body))
 	w := httptest.NewRecorder()
-	(&GovernanceHandler{GraphSelection: selection}).ServeHTTP(w, r)
+	(&GovernanceHandler{GraphSelection: selection, ActorID: "owner"}).ServeHTTP(w, r)
 	if w.Code != http.StatusConflict {
 		t.Fatalf("expected configured graph selection to reject client override, got %d: %s", w.Code, w.Body.String())
 	}
@@ -147,11 +147,35 @@ func TestGovernanceProcessStartUsesConfiguredGraphSelection(t *testing.T) {
 	}
 	r := httptest.NewRequest(http.MethodPost, "/api/v1/governance/processes", bytes.NewBufferString(`{"context":{"source":"test"}}`))
 	w := httptest.NewRecorder()
-	(&GovernanceHandler{GraphSelection: selection}).ServeHTTP(w, r)
+	(&GovernanceHandler{GraphSelection: selection, ActorID: "owner"}).ServeHTTP(w, r)
 	if w.Code != http.StatusServiceUnavailable {
 		t.Fatalf("expected request to proceed to database check using config selection, got %d: %s", w.Code, w.Body.String())
 	}
 	if !strings.Contains(w.Body.String(), "database is not configured") {
 		t.Fatalf("unexpected response: %s", w.Body.String())
+	}
+}
+
+func TestGovernanceActorComesOnlyFromServerConfiguration(t *testing.T) {
+	h := &GovernanceHandler{ActorID: "  owner  "}
+	if got := h.actorID(); got != "owner" {
+		t.Fatalf("actorID()=%q, want owner", got)
+	}
+	if got := (&GovernanceHandler{}).actorID(); got != "" {
+		t.Fatalf("unconfigured actorID()=%q, want empty", got)
+	}
+}
+
+func TestGovernanceProcessStartRequiresConfiguredServerActor(t *testing.T) {
+	selection := governance.GraphSelection{
+		Organization: governance.GraphReference{GraphID: "sisflow-organization", Version: 3},
+		Policy:       governance.GraphReference{GraphID: "sisflow-ai-governance-policy", Version: 3},
+		Workflow:     governance.GraphReference{GraphID: "management-assignment-lifecycle", Version: 3},
+	}
+	r := httptest.NewRequest(http.MethodPost, "/api/v1/governance/processes", strings.NewReader(`{"context":{}}`))
+	w := httptest.NewRecorder()
+	(&GovernanceHandler{GraphSelection: selection}).ServeHTTP(w, r)
+	if w.Code != http.StatusServiceUnavailable || !strings.Contains(w.Body.String(), "Governance actor is not configured") {
+		t.Fatalf("expected missing server actor to fail closed, got %d: %s", w.Code, w.Body.String())
 	}
 }

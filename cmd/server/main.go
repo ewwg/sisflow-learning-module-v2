@@ -468,7 +468,7 @@ func main() {
 			}
 		}()
 	}
-	mux.Handle("/api/v1/governance/", &httpapi.GovernanceHandler{DB: db, Dispatch: governanceDispatch, GraphSelection: cfg.Governance})
+	mux.Handle("/api/v1/governance/", &httpapi.GovernanceHandler{DB: db, Dispatch: governanceDispatch, ActorID: "owner", GraphSelection: cfg.Governance})
 	aiService := ai.NewService(cfg.LLM, nil)
 	aiPrompts := ai.NewPromptStore(filepath.Join("data", "ai", "prompts"))
 	aiContextBuilder := &ai.ContextBuilder{DB: db}
