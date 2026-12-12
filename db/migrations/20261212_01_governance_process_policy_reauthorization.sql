@@ -1,7 +1,8 @@
 -- Permit a running Governance Process to move only to a newer version of
 -- the same Policy Graph, and only when a matching immutable audit event has
--- already been written in the same transaction. Workflow and Organization
--- pins remain immutable.
+-- already been written in the same transaction. The event stores the
+-- PostgreSQL transaction ID, which the trigger verifies. Workflow and
+-- Organization pins remain immutable.
 --
 -- The application must insert process_policy_reauthorized before updating
 -- policy_version. A failed UPDATE aborts the transaction and rolls the event
