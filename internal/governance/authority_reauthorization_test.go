@@ -60,6 +60,8 @@ func TestReauthorizeProcessPolicyIsTransactionalAndAudited(t *testing.T) {
 	mock.ExpectQuery(regexp.QuoteMeta("SELECT definition,status FROM public.governance_graph_definitions WHERE graph_type=$1 AND graph_id=$2 AND version=$3 AND status='published'")).
 		WithArgs(GraphPolicy, policy.ID, 5).
 		WillReturnRows(sqlmock.NewRows([]string{"definition","status"}).AddRow(policyRaw, "published"))
+	mock.ExpectQuery(regexp.QuoteMeta("SELECT txid_current()::text")).
+		WillReturnRows(sqlmock.NewRows([]string{"txid_current"}).AddRow("123456"))
 	mock.ExpectExec(regexp.QuoteMeta("INSERT INTO public.governance_process_events(process_id,event_type,actor_id,command,metadata) VALUES($1::uuid,'process_policy_reauthorized',$2,'process.policy.reauthorize',$3::jsonb)")).
 		WithArgs("process-1", "owner", sqlmock.AnyArg()).WillReturnResult(sqlmock.NewResult(1, 1))
 	mock.ExpectExec(regexp.QuoteMeta("UPDATE public.governance_process_instances SET policy_graph_id=$2,policy_version=$3,updated_at=now() WHERE id=$1::uuid")).
