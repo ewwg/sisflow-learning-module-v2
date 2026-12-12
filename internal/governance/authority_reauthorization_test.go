@@ -3,6 +3,7 @@ package governance
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"regexp"
 	"testing"
 	"time"
@@ -81,5 +82,22 @@ func TestReauthorizationCommandIsRuntimeControl(t *testing.T) {
 	command, ok := DefaultCommands().Lookup("process.policy.reauthorize")
 	if !ok || command.ExecutionState != "runtime_control" {
 		t.Fatalf("process policy reauthorization must be registered as runtime_control: %+v", command)
+	}
+}
+
+func TestPolicyV5ExampleValidatesWithReauthorizationRule(t *testing.T) {
+	raw, err := os.ReadFile("../../governance/examples/v1/policy-v5.example.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var policy PolicyGraph
+	if err := json.Unmarshal(raw, &policy); err != nil {
+		t.Fatal(err)
+	}
+	if err := validatePolicy(policy, DefaultCommands()); err != nil {
+		t.Fatalf("Policy v5 example is invalid: %v", err)
+	}
+	if policy.Version != 5 || len(policy.Rules) != 59 {
+		t.Fatalf("Policy v5 identity/rule count = v%d/%d, want v5/59", policy.Version, len(policy.Rules))
 	}
 }
