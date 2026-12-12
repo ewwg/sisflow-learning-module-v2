@@ -64,6 +64,7 @@ BEGIN
             WHERE e.process_id = OLD.id
               AND e.event_type = 'process_policy_reauthorized'
               AND e.command = 'process.policy.reauthorize'
+              AND e.metadata->>'transaction_id' = txid_current()::text
               AND NULLIF(BTRIM(e.actor_id), '') IS NOT NULL
               AND e.metadata->>'from_policy_graph_id' = OLD.policy_graph_id
               AND e.metadata->>'from_policy_version' = OLD.policy_version::text
