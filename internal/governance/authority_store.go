@@ -197,11 +197,15 @@ func (s *GraphStore) ReauthorizeProcessPolicy(ctx context.Context, processID, pa
 	if err != nil {
 		return Process{}, err
 	}
-	if _, err = tx.ExecContext(ctx, `UPDATE public.governance_process_instances SET policy_graph_id=$2,policy_version=$3,updated_at=now() WHERE id=$1::uuid`, p.ID, targetPolicyID, targetPolicyVersion); err != nil {
-		return Process{}, fmt.Errorf("update process Policy pin: %w", err)
-	}
+	// Write the immutable audit record first. The database pinning trigger
+	// permits the narrowly-scoped Policy version update only when this matching
+	// event already exists in the same transaction. Any later failure rolls
+	// both writes back together.
 	if _, err = tx.ExecContext(ctx, `INSERT INTO public.governance_process_events(process_id,event_type,actor_id,command,metadata) VALUES($1::uuid,'process_policy_reauthorized',$2,'process.policy.reauthorize',$3::jsonb)`, p.ID, participantID, string(metadata)); err != nil {
 		return Process{}, fmt.Errorf("record process Policy reauthorization: %w", err)
+	}
+	if _, err = tx.ExecContext(ctx, `UPDATE public.governance_process_instances SET policy_graph_id=$2,policy_version=$3,updated_at=now() WHERE id=$1::uuid`, p.ID, targetPolicyID, targetPolicyVersion); err != nil {
+		return Process{}, fmt.Errorf("update process Policy pin: %w", err)
 	}
 	if err = tx.Commit(); err != nil {
 		return Process{}, err
