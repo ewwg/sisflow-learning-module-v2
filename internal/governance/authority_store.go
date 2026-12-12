@@ -184,7 +184,12 @@ func (s *GraphStore) ReauthorizeProcessPolicy(ctx context.Context, processID, pa
 		return Process{}, fmt.Errorf("process policy reauthorization denied: %s", decision.Reason)
 	}
 
+	var transactionID string
+	if err = tx.QueryRowContext(ctx, `SELECT txid_current()::text`).Scan(&transactionID); err != nil {
+		return Process{}, fmt.Errorf("read reauthorization transaction id: %w", err)
+	}
 	metadata, err := json.Marshal(map[string]any{
+		"transaction_id": transactionID,
 		"from_policy_graph_id": p.PolicyGraphID,
 		"from_policy_version": p.PolicyVersion,
 		"to_policy_graph_id": targetPolicyID,
