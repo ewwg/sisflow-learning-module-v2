@@ -18,6 +18,7 @@ type GovernanceHandler struct {
 	Commands       *governance.CommandRegistry
 	DB             *sql.DB
 	Dispatch       *governance.DispatchEngine
+	ActorID        string // trusted server-resolved Governance actor from the active Organization Graph
 	GraphSelection governance.GraphSelection // active graph versions loaded from server config
 }
 
@@ -129,11 +130,16 @@ func (h *GovernanceHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			writeGovernanceError(w, http.StatusConflict, "requested Governance graph versions differ from the server-configured active selection")
 			return
 		}
+		participant := h.actorID()
+		if participant == "" {
+			writeGovernanceError(w, http.StatusServiceUnavailable, "Governance actor is not configured")
+			return
+		}
+
 		if h.DB == nil {
 			writeGovernanceError(w, http.StatusServiceUnavailable, "governance database is not configured")
 			return
 		}
-		participant := ""
 		process, err := governance.NewGraphStore(h.DB).StartProcessWithAuthority(
 			r.Context(), selection.Workflow.GraphID, selection.Workflow.Version,
 			selection.Organization.GraphID, selection.Organization.Version,
@@ -163,7 +169,11 @@ func (h *GovernanceHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			writeGovernanceError(w, http.StatusServiceUnavailable, "governance database is not configured")
 			return
 		}
-		participant := ""
+		participant := h.actorID()
+		if participant == "" {
+			writeGovernanceError(w, http.StatusServiceUnavailable, "Governance actor is not configured")
+			return
+		}
 		d, err := governance.NewGraphStore(h.DB).CreateDirective(r.Context(), input.ProcessID, participant, input.Title, input.Body)
 		if err != nil {
 			writeGovernanceError(w, http.StatusForbidden, err.Error())
@@ -207,7 +217,11 @@ func (h *GovernanceHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			writeGovernanceError(w, http.StatusServiceUnavailable, "governance database is not configured")
 			return
 		}
-		participant := ""
+		participant := h.actorID()
+		if participant == "" {
+			writeGovernanceError(w, http.StatusServiceUnavailable, "Governance actor is not configured")
+			return
+		}
 		a, err := governance.NewGraphStore(h.DB).CreateAssignmentWithExecution(r.Context(), input.DirectiveID, participant, input.AssignedTo, input.Title, input.Instructions, input.Execution, governance.AssignmentPlan{DeadlineAt: input.DeadlineAt, EstimatedDurationMinutes: input.EstimatedDurationMinutes})
 		if err != nil {
 			writeGovernanceError(w, http.StatusForbidden, err.Error())
@@ -402,7 +416,11 @@ func (h *GovernanceHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			writeGovernanceError(w, http.StatusServiceUnavailable, "governance database is not configured")
 			return
 		}
-		participant := ""
+		participant := h.actorID()
+		if participant == "" {
+			writeGovernanceError(w, http.StatusServiceUnavailable, "Governance actor is not configured")
+			return
+		}
 		process, err := governance.NewGraphStore(h.DB).AdvanceProcessWithAuthority(r.Context(), processID, participant, input.Command, input.ContextPatch)
 		if err != nil {
 			writeGovernanceError(w, http.StatusConflict, err.Error())
@@ -438,4 +456,13 @@ func writeGovernanceJSON(w http.ResponseWriter, status int, value any) {
 }
 func writeGovernanceError(w http.ResponseWriter, status int, message string) {
 	writeGovernanceJSON(w, status, map[string]any{"error": message})
+}
+
+// actorID returns only the identity configured by the trusted server. Request
+// bodies and headers are deliberately not consulted for Governance authority.
+func (h *GovernanceHandler) actorID() string {
+	if h == nil {
+		return ""
+	}
+	return strings.TrimSpace(h.ActorID)
 }
