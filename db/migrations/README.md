@@ -35,4 +35,6 @@ The Authority Process Pinning migration adds nullable Organization/Policy graph-
 
 19. `20261209_01_ai_conversation_history_fts.sql`
 
+20. `20261212_01_governance_process_policy_reauthorization.sql` — adds the audited, forward-only Policy pin transition for running Governance Processes. The immutable Workflow and Organization pins remain unchanged. The application writes the matching append-only `process_policy_reauthorized` event before updating the Policy pin in the same transaction. The database trigger rejects bare or mismatched Policy pin updates.
+
 `20261209_01_ai_conversation_history_fts.sql` adds the Russian GIN full-text index used by shared conversation-history retrieval when embeddings are unavailable or lexical matches complement vector matches. It does not duplicate or modify conversation content. Apply after the existing AI conversation schema migrations.
