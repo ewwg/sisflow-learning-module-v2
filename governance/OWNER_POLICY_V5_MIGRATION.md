@@ -7,8 +7,10 @@ rewrite Policy v4 or mutate any process automatically.
 ## 1. Merge and publish Policy v5
 
 1. Review and merge the Owner Policy v5 pull request.
-2. In the local `config.json` selected by `CONFIG_PATH`, change only the
-   active Policy reference from version 4 to version 5:
+2. The server default now selects Policy v5. An empty `config.json` (or a
+   config without a `governance` override) uses that default. If the selected
+   local config explicitly pins Policy v4, change only that Policy reference
+   to version 5:
 
    ```json
    "policy": {
