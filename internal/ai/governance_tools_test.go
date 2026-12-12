@@ -4,9 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"strings"
+	"testing"
 
 	"github.com/sisflow/learning-module/internal/governance"
-	"testing"
 )
 
 func TestGovernanceToolDoesNotAcceptClientActorIdentity(t *testing.T) {
