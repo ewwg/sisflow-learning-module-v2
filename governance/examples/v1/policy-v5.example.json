@@ -507,6 +507,14 @@
       "resource": "assignment.*",
       "effect": "allow",
       "priority": 100
+    },
+    {
+      "id": "owner-can-reauthorize-process-policy",
+      "subject_role": "owner",
+      "command": "process.policy.reauthorize",
+      "resource": "workflow.*",
+      "effect": "allow",
+      "priority": 100
     }
   ]
 }

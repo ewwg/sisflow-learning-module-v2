@@ -189,6 +189,7 @@ func DefaultCommands() *CommandRegistry {
 		{ID: "intervention.propose", Description: "Propose an intervention"},
 		{ID: "process.complete", Description: "Complete a workflow process", ExecutionState: "runtime_control"},
 		{ID: "process.escalate", Description: "Escalate a workflow process"},
+		{ID: "process.policy.reauthorize", Description: "Reauthorize a running process under a newer published Policy Graph", ExecutionState: "runtime_control"},
 		{ID: "workflow.start", Description: "Start a workflow process", ExecutionState: "runtime_control"},
 		{ID: "workflow.advance", Description: "Advance a workflow process", ExecutionState: "runtime_control"},
 	}
