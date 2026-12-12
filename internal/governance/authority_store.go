@@ -93,6 +93,124 @@ func (s *GraphStore) StartProcessWithAuthority(ctx context.Context, workflowID s
 	return p, nil
 }
 
+// ReauthorizeProcessPolicy moves a running process to a newer published
+// Policy Graph of the same identity. The actor is resolved against the process's
+// pinned Organization Graph, and the NEW policy must explicitly authorize the
+// reauthorization command. The process row update and audit event are atomic.
+func (s *GraphStore) ReauthorizeProcessPolicy(ctx context.Context, processID, participantID, targetPolicyID string, targetPolicyVersion int, reason string) (Process, error) {
+	if s == nil || s.DB == nil {
+		return Process{}, fmt.Errorf("governance database is not configured")
+	}
+	if strings.TrimSpace(processID) == "" || strings.TrimSpace(participantID) == "" {
+		return Process{}, fmt.Errorf("process and server-resolved participant identities are required")
+	}
+	reason = strings.TrimSpace(reason)
+	if reason == "" {
+		return Process{}, fmt.Errorf("reauthorization reason is required")
+	}
+	command, ok := s.Commands.Lookup("process.policy.reauthorize")
+	if !ok || command.ExecutionState != "runtime_control" {
+		return Process{}, fmt.Errorf("process.policy.reauthorize is not enabled")
+	}
+
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return Process{}, err
+	}
+	defer tx.Rollback()
+
+	var p Process
+	var contextRaw []byte
+	err = tx.QueryRowContext(ctx, `SELECT id::text,graph_type,graph_id,graph_version,COALESCE(organization_graph_id,''),COALESCE(organization_version,0),COALESCE(policy_graph_id,''),COALESCE(policy_version,0),current_node,status,context,created_by,created_at,updated_at FROM public.governance_process_instances WHERE id=$1::uuid FOR UPDATE`, processID).
+		Scan(&p.ID, &p.GraphType, &p.GraphID, &p.GraphVersion, &p.OrganizationGraphID, &p.OrganizationVersion, &p.PolicyGraphID, &p.PolicyVersion, &p.CurrentNode, &p.Status, &contextRaw, &p.CreatedBy, &p.CreatedAt, &p.UpdatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Process{}, ErrProcessNotFound
+	}
+	if err != nil {
+		return Process{}, err
+	}
+	if p.GraphType != GraphWorkflow {
+		return Process{}, fmt.Errorf("only workflow processes can be reauthorized")
+	}
+	if p.Status != "running" {
+		return Process{}, fmt.Errorf("process is %s; only running processes can be reauthorized", p.Status)
+	}
+	if p.OrganizationGraphID == "" || p.PolicyGraphID == "" || p.OrganizationVersion < 1 || p.PolicyVersion < 1 {
+		return Process{}, fmt.Errorf("process has no complete pinned authority graph versions")
+	}
+	if targetPolicyID != p.PolicyGraphID {
+		return Process{}, fmt.Errorf("target Policy Graph must retain the process's pinned graph identity %q", p.PolicyGraphID)
+	}
+	if targetPolicyVersion <= p.PolicyVersion {
+		return Process{}, fmt.Errorf("target Policy version must be newer than the pinned version %d", p.PolicyVersion)
+	}
+	if err = json.Unmarshal(contextRaw, &p.Context); err != nil {
+		return Process{}, err
+	}
+
+	orgDoc, err := loadGraphTx(ctx, tx, GraphOrganization, p.OrganizationGraphID, p.OrganizationVersion, true, s)
+	if err != nil {
+		return Process{}, fmt.Errorf("load pinned Organization Graph: %w", err)
+	}
+	policyDoc, err := loadGraphTx(ctx, tx, GraphPolicy, targetPolicyID, targetPolicyVersion, true, s)
+	if err != nil {
+		return Process{}, fmt.Errorf("load target published Policy Graph: %w", err)
+	}
+	var organization OrganizationGraph
+	if err = json.Unmarshal(orgDoc.Definition, &organization); err != nil {
+		return Process{}, err
+	}
+	var policy PolicyGraph
+	if err = json.Unmarshal(policyDoc.Definition, &policy); err != nil {
+		return Process{}, err
+	}
+	resource := "workflow." + p.GraphID
+	principal, err := (AuthorityEngine{}).ResolvePrincipal(organization, participantID, resource)
+	if err != nil {
+		return Process{}, fmt.Errorf("resolve reauthorization actor: %w", err)
+	}
+	attributes := map[string]any{
+		"process_id": p.ID,
+		"workflow_id": p.GraphID,
+		"from_policy_graph_id": p.PolicyGraphID,
+		"from_policy_version": p.PolicyVersion,
+		"to_policy_graph_id": targetPolicyID,
+		"to_policy_version": targetPolicyVersion,
+		"reason": reason,
+	}
+	decision := (PolicyEngine{}).Evaluate(policy, principal, "process.policy.reauthorize", resource, attributes)
+	if !decision.Allowed {
+		return Process{}, fmt.Errorf("process policy reauthorization denied: %s", decision.Reason)
+	}
+
+	metadata, err := json.Marshal(map[string]any{
+		"from_policy_graph_id": p.PolicyGraphID,
+		"from_policy_version": p.PolicyVersion,
+		"to_policy_graph_id": targetPolicyID,
+		"to_policy_version": targetPolicyVersion,
+		"organization_graph_id": p.OrganizationGraphID,
+		"organization_version": p.OrganizationVersion,
+		"reason": reason,
+		"authorization_rule": decision.RuleID,
+	})
+	if err != nil {
+		return Process{}, err
+	}
+	if _, err = tx.ExecContext(ctx, `UPDATE public.governance_process_instances SET policy_graph_id=$2,policy_version=$3,updated_at=now() WHERE id=$1::uuid`, p.ID, targetPolicyID, targetPolicyVersion); err != nil {
+		return Process{}, fmt.Errorf("update process Policy pin: %w", err)
+	}
+	if _, err = tx.ExecContext(ctx, `INSERT INTO public.governance_process_events(process_id,event_type,actor_id,command,metadata) VALUES($1::uuid,'process_policy_reauthorized',$2,'process.policy.reauthorize',$3::jsonb)`, p.ID, participantID, string(metadata)); err != nil {
+		return Process{}, fmt.Errorf("record process Policy reauthorization: %w", err)
+	}
+	if err = tx.Commit(); err != nil {
+		return Process{}, err
+	}
+	p.PolicyGraphID = targetPolicyID
+	p.PolicyVersion = targetPolicyVersion
+	p.UpdatedAt = time.Now().UTC()
+	return p, nil
+}
+
 // AdvanceProcessWithAuthority re-resolves the actor against the immutable
 // Organization and Policy versions pinned when the process was started.
 func (s *GraphStore) AdvanceProcessWithAuthority(ctx context.Context, processID, participantID, command string, contextPatch map[string]any) (Process, error) {
